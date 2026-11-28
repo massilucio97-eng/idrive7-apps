@@ -21,7 +21,20 @@ const G = require('./kit/gauges');
 const fs = require('fs');
 const record = require('./kit/record');
 const Parked = require('./kit/parked');
-const { RenderClient } = require('./mgu_render_client');
+const { RenderClient: OwnRenderClient } = require('./mgu_render_client');
+// massilucio97-eng/idrive7-apps: built with this repository's kit, whose app page is itself a layer of mgu-render: the
+// picture on the author's own client went under the page (car, Nov 28). It goes on the kit's client in mgu-render/1, as
+// IPTV's full-screen player does (lib/fullview.js), which shows over the page; this adapter gives it the author's API.
+const KitRenderClient = require('./kit/renderd').RenderClient;
+class RenderClient extends KitRenderClient {
+    constructor(appId, log) { super(appId, log, { native: true }); }
+    mode() { /* the kit asks for the layer mode itself (X_MODE) */ }
+    emit(ev, a, b, c) {
+        if (ev === 'ready') { this.claimed = null; return super.emit('ready', a, this.native && this.info ? this.info : null); }
+        return super.emit(ev, a, b, c);
+    }
+}
+void OwnRenderClient;
 const { createMirrorView } = require('./mirror_view');
 const { createControls, videoRect } = require('./controls');
 const { createCarAudio } = require('./car_audio');
