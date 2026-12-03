@@ -79,6 +79,30 @@ function parseOfficina(text) {
     return null;
 }
 
+const MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+/**
+ * "report" -> the month before; "report questo" / "report mese" -> this month; "report novembre" -> the last November
+ * (this year's, or last year's if it has not come yet); "report 2026-11" -> that month. -> { y, m (0-11) } or null.
+ * `now` for the tests.
+ */
+function parseReport(text, now) {
+    const t = /^\s*(?:report|riepilogo)\b\s*(.*)$/i.exec(String(text || ''));
+    if (!t) return null;
+    const a = t[1].trim().toLowerCase(), d = now ? new Date(now) : new Date();
+    let y = d.getFullYear(), m = d.getMonth();
+    const iso = /^(\d{4})-(\d{1,2})$/.exec(a);
+    if (!a || a === 'scorso' || a === 'precedente') { m -= 1; if (m < 0) { m = 11; y -= 1; } }
+    else if (a === 'questo' || a === 'mese' || a === 'corrente') { /* this month */ }
+    else if (iso) { y = Number(iso[1]); m = Number(iso[2]) - 1; if (m < 0 || m > 11) return null; }
+    else {
+        const i = MESI.findIndex((n) => a.indexOf(n) === 0 || n.indexOf(a) === 0 && a.length >= 3);
+        if (i < 0) return null;
+        if (i > m) y -= 1;
+        m = i;
+    }
+    return { y, m };
+}
+
 /** The car's topic, made once: { topic } */
 function topicFile(dataDir) {
     const file = path.join(dataDir || '.', 'ponte.json');
@@ -96,14 +120,14 @@ function topicFile(dataDir) {
  * onName(name, timeMs): the newest "nome ..." message on the topic (main.js keeps it if newer than the one it has).
  * http: fuel_http's client (lines(path, fn, host)).
  */
-function start(http, dataDir, log, enabled, onName, onOfficina) {
+function start(http, dataDir, log, enabled, onName, onOfficina, onReport) {
     const t = topicFile(dataDir);
     let pos = null, busy = false, error = null, lastLogged = 0, places = [], carplay = [], polledAt = 0;
     function poll() {
         if (busy || !enabled() || !http.online()) return;
         busy = true;
         let best = null, name = null;
-        const got = [], cp = [], cmds = [];
+        const got = [], cp = [], cmds = [], reps = [];
         http.lines('/' + t.topic + '/json?poll=1&since=' + SINCE, (line) => {
             let m;
             try { m = JSON.parse(line); } catch (e) { return; }
@@ -112,6 +136,8 @@ function start(http, dataDir, log, enabled, onName, onOfficina) {
             if (nm !== null && (!name || m.time >= name.time)) name = { name: nm, time: m.time };
             const oc = parseOfficina(m.message);
             if (oc) { cmds.push({ cmd: oc, time: m.time * 1000 }); return; }
+            const rp = parseReport(m.message);
+            if (rp) { reps.push({ y: rp.y, m: rp.m, time: m.time * 1000 }); return; }
             const g = parseMsg(m.message);
             if (!g) return;
             const p = g.pos;
@@ -124,6 +150,7 @@ function start(http, dataDir, log, enabled, onName, onOfficina) {
             places = got;
             carplay = cp;
             polledAt = Date.now();
+            if (onReport) reps.forEach((r) => { try { onReport(r.y, r.m, r.time); } catch (e) { log.warn('phone: report: ' + e.message); } });
             if (onOfficina) cmds.forEach((c) => { try { onOfficina(c.cmd, c.time); } catch (e) { log.warn('phone: officina: ' + e.message); } });
             if (name && onName) { try { onName(name.name, name.time * 1000); } catch (e) { log.warn('phone: name: ' + e.message); } }
             if (best) {
@@ -153,4 +180,4 @@ function start(http, dataDir, log, enabled, onName, onOfficina) {
     };
 }
 
-module.exports = { start, parsePos, parseMsg, parseName, parseOfficina, topicFile, FRESH_MS };
+module.exports = { start, parsePos, parseMsg, parseName, parseOfficina, parseReport, topicFile, FRESH_MS };

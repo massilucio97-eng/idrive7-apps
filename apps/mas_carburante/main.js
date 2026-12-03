@@ -125,7 +125,14 @@ mgu.run({
         };
         // the "modalità officina" (workshop.js): its commands from the phone come with the position messages
         let workshop = null;
-        const phone = PHONE.start(http, ctx.dataDir, log, () => true, onName, (cmd, at) => { if (workshop) workshop.command(cmd, at); });
+        const phone = PHONE.start(http, ctx.dataDir, log, () => true, onName, (cmd, at) => { if (workshop) workshop.command(cmd, at); },
+            // "report" from the phone (Siri): a month's report again, the attachments of ntfy.sh lasting only 3 hours
+            (y, m, at) => {
+                if (at <= (diary.reportCmdAt || 0) || Date.now() - at > 10 * 60 * 1000) return;
+                diary.reportCmdAt = at; saveDiary();
+                log.info('report ' + y + '-' + (m + 1) + ' asked from the phone');
+                sendReport(y, m, 'phone');
+            });
         const pos = () => (settings.get('gps') !== false ? phone.position() : null);
         const near = (z, p) => z && z.gps && z.centre && M.km(z.centre.lat, z.centre.lon, p.lat, p.lon) < MOVE_KM;
         const fresh = () => {
@@ -486,7 +493,7 @@ mgu.run({
             reportBusy = true; reportMsg = 'Invio il riepilogo al telefono...'; renderDiary();
             const r = REPORT.build(diary, year, month, Number(settings.get('groupM')) || 300), sm = r.summary, ch = '/' + phone.topic + '-avvisi';
             const msg = sm.trips + ' viaggi · ' + sm.km + ' km · carburante ' + sm.eur.toFixed(2).replace('.', ',') + ' €' +
-                (sm.eurKm ? ' · ' + sm.eurKm.toFixed(3).replace('.', ',') + ' €/km' : '') + '. Apri l\'allegato (resta scaricabile 3 ore).';
+                (sm.eurKm ? ' · ' + sm.eurKm.toFixed(3).replace('.', ',') + ' €/km' : '') + '. Scarica l\'allegato entro 3 ore (poi ntfy lo cancella; per riaverlo: "report" dal telefono).';
             return http.put(ch, r.html, { title: r.title, message: msg, filename: 'spese-auto-' + r.key + '.html', tags: 'page_facing_up' })
                 .then((st) => {
                     if (st !== 200) throw new Error('HTTP ' + st);
@@ -513,6 +520,7 @@ mgu.run({
             sendReport(y, m, 'new month').then((ok) => { if (ok) { diary.reportSent = key; saveDiary(); } });
         }, 5 * 60 * 1000);
         ui.onClick('BTN_REPORT', () => { const d = new Date(); sendReport(d.getFullYear(), d.getMonth(), 'button'); });
+        ui.onClick('BTN_REPORT_PREV', () => { const d = new Date(), m = d.getMonth(); sendReport(m ? d.getFullYear() : d.getFullYear() - 1, m ? m - 1 : 11, 'button'); });
 
         ui.onClick('BTN_UNDO', () => { const r = LOG.undo(diary); if (r) { saveDiary(); log.info('refuel removed: ' + r.km + ' km'); } renderDiary(); render(); });
         // the car: tank level and odometer, every 10 s (as Live Data polls KombiIF)
