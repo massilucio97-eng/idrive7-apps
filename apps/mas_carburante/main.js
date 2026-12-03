@@ -132,7 +132,9 @@ mgu.run({
                 diary.reportCmdAt = at; saveDiary();
                 log.info('report ' + y + '-' + (m + 1) + ' asked from the phone');
                 sendReport(y, m, 'phone');
-            });
+            },
+            // "salvato 2026-11": the phone's script (extras/report_salva.js) has the month's report in Files
+            (key) => { if (diary.reportSaved !== key) { diary.reportSaved = key; saveDiary(); log.info('report ' + key + ': saved on the phone'); } });
         const pos = () => (settings.get('gps') !== false ? phone.position() : null);
         const near = (z, p) => z && z.gps && z.centre && M.km(z.centre.lat, z.centre.lon, p.lat, p.lon) < MOVE_KM;
         const fresh = () => {
@@ -507,17 +509,21 @@ mgu.run({
                 }, (e) => { log.warn('report: ' + (e.message || e)); reportMsg = 'Riepilogo non inviato: ' + (e.message || e); return false; })
                 .then((ok) => { reportBusy = false; renderDiary(); return ok; });
         }
-        // at the first start of a month (up to the 10th): the month before, once
+        // from the 1st to the 10th: the month before, again every 6 hours (the car on and online) until the phone's script
+        // says it saved it ("salvato 2026-11"); without the script (no word ever came), once as before
         setInterval(() => {
             if (settings.get('report') === false) return;
             const d = new Date();
             if (d.getDate() > 10) return;
             const y = d.getMonth() ? d.getFullYear() : d.getFullYear() - 1, m = d.getMonth() ? d.getMonth() - 1 : 11;
             const key = y + '-' + ('0' + (m + 1)).slice(-2);
-            if (diary.reportSent === key || reportBusy) return;
+            if (reportBusy || diary.reportSaved === key) return;
+            const script = !!diary.reportSaved;   // the phone has the script: it says when it saved one
+            if (diary.reportSent === key && (!script || Date.now() - (diary.reportSentAt || 0) < 6 * 3600 * 1000)) return;
             const any = (diary.trips || []).some((t) => { const s = new Date(t.start); return s.getFullYear() === y && s.getMonth() === m; });
             if (!any) return;
-            sendReport(y, m, 'new month').then((ok) => { if (ok) { diary.reportSent = key; saveDiary(); } });
+            sendReport(y, m, diary.reportSent === key ? 'again: not saved on the phone yet' : 'new month')
+                .then((ok) => { if (ok) { diary.reportSent = key; diary.reportSentAt = Date.now(); saveDiary(); } });
         }, 5 * 60 * 1000);
         ui.onClick('BTN_REPORT', () => { const d = new Date(); sendReport(d.getFullYear(), d.getMonth(), 'button'); });
         ui.onClick('BTN_REPORT_PREV', () => { const d = new Date(), m = d.getMonth(); sendReport(m ? d.getFullYear() : d.getFullYear() - 1, m ? m - 1 : 11, 'button'); });

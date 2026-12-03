@@ -90,3 +90,12 @@ until the car has internet.
 
 The lock is shared through `/dev/shm/mgu-officina.json` (and each app's own `officina.json`, so it survives a restart);
 `fuel/officina.js` and IPTV's `lib/officina.js` are the same file.
+
+## The monthly report on the phone (0.11.1, 0.11.2)
+
+ntfy.sh keeps an attachment 3 hours. `extras/report_salva.js` (Scriptable, "Salva report auto", run by the iOS
+automation "CarPlay si disconnette") saves the report's HTML and CSV in Files (iCloud Drive > Scriptable > Report auto)
+and posts `salvato AAAA-MM` to the car's channel. Once the car has heard that word once, from the 1st to the 10th it sends
+the month before again every 6 hours until the phone says it saved it. `report` from the phone (or the diary's button)
+sends a month's report again at any time: `report`, `report novembre`, `report questo`, `report 2026-10`.
+

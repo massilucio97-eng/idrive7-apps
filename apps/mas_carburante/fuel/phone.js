@@ -120,7 +120,13 @@ function topicFile(dataDir) {
  * onName(name, timeMs): the newest "nome ..." message on the topic (main.js keeps it if newer than the one it has).
  * http: fuel_http's client (lines(path, fn, host)).
  */
-function start(http, dataDir, log, enabled, onName, onOfficina, onReport) {
+/** "salvato 2026-11": the phone's script saved that month's report (extras/report_salva.js) -> '2026-11' or null */
+function parseSaved(text) {
+    const t = /^\s*salvato\s+(\d{4})-(\d{2})\s*$/i.exec(String(text || ''));
+    return t ? t[1] + '-' + t[2] : null;
+}
+
+function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved) {
     const t = topicFile(dataDir);
     let pos = null, busy = false, error = null, lastLogged = 0, places = [], carplay = [], polledAt = 0;
     function poll() {
@@ -136,6 +142,8 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport) {
             if (nm !== null && (!name || m.time >= name.time)) name = { name: nm, time: m.time };
             const oc = parseOfficina(m.message);
             if (oc) { cmds.push({ cmd: oc, time: m.time * 1000 }); return; }
+            const sv = parseSaved(m.message);
+            if (sv) { if (onSaved) { try { onSaved(sv, m.time * 1000); } catch (e) { log.warn('phone: saved: ' + e.message); } } return; }
             const rp = parseReport(m.message);
             if (rp) { reps.push({ y: rp.y, m: rp.m, time: m.time * 1000 }); return; }
             const g = parseMsg(m.message);
@@ -180,4 +188,4 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport) {
     };
 }
 
-module.exports = { start, parsePos, parseMsg, parseName, parseOfficina, parseReport, topicFile, FRESH_MS };
+module.exports = { start, parsePos, parseMsg, parseName, parseOfficina, parseReport, parseSaved, topicFile, FRESH_MS };
