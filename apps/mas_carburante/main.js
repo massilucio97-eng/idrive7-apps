@@ -51,6 +51,11 @@ const METEO = require('./meteo');
 const REPORT = require('./report');
 const APPLOG = require('./applog');
 const WORKSHOP = require('./workshop');
+const DASH = require('./dash');
+const FS = require('./kit/fullscreen');
+const G = require('./kit/gauges');
+const fonts = require('./kit/fonts');
+const pack = require('./kit/pack');
 const { createWelcome } = require('./welcome');
 const { RenderClient } = require('./kit/renderd');
 const record = require('./kit/record');
@@ -83,6 +88,11 @@ const tripText = (t) => num1(t.km) + ' km' + (t.litres !== null ? ' · ' + t.lit
 mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        // the drawn page's fonts: Inter (OFL, data/fonts, as IPTV), with the accents the Italian needs
+        try {
+            const src = pack.open(fs.existsSync(path.join(__dirname, 'fonts.pack')) || fs.existsSync(path.join(__dirname, 'fonts')) ? path.join(__dirname, 'fonts') : path.join(__dirname, 'data', 'fonts'));
+            if (fonts.register('cl_bold', src.json('cl_bold.json')) && fonts.register('cl_med', src.json('cl_med.json'))) DASH.setFonts('cl_bold', 'cl_med');
+        } catch (e) { log.warn('fonts: ' + e.message); }
         const http = fuelHttp.client(ctx.dataDir);
         const cacheFile = path.join(ctx.dataDir || '.', 'zone.json');
         let zone = null, busy = false, lastError = null, shown = [];
@@ -305,62 +315,112 @@ mgu.run({
         }
 
         /* ---------- the screen ---------- */
+        /* ---------- the main page, drawn (fuel/dash.js, 0.12.0) ---------- */
+        const view = { sel: 0, page: 0, days: 14, status: null, statusUntil: 0, vm: null };
         function render(status) {
             const c = choice();
             const sz = shown_(), p = pos();
-            const head = FUEL_NAME[c.fuel] + ' ' + MODE_NAME[c.mode] + ' · entro ' + c.radius + ' km ' + (sz ? sz.label : p ? 'da te (iPhone)' : 'da ' + title(c.zone));
-            let info, list = [];
+            const where = sz ? sz.label : p ? 'da te' : 'da ' + title(c.zone);
+            let list = [], empty = '';
             if (sz && sz.zone.centre) {
                 list = M.cheapest(sz.zone, Object.assign({}, c, { from: sz.from, max: 60 }));
                 list = fullCost(list).slice(0, ROWS);
-                info = head + ' · prezzi del ' + dayMonth(zone.pricesDate);
-                if (!list.length) info += ' · nessun distributore trovato';
+                if (!list.length) empty = 'Nessun distributore entro ' + c.radius + ' km ' + where + '.';
             } else if (sz && !sz.zone.centre) {
-                info = 'Nessun distributore registrato nel comune di ' + title(c.zone);
+                empty = 'Nessun distributore registrato nel comune di ' + title(c.zone) + '.';
             } else {
-                info = head + ' · ' + (busy ? 'scarico i prezzi...' : 'nessun dato: premi Aggiorna');
+                empty = busy ? 'Scarico i prezzi dei distributori...' : lastError ? 'Prezzi non disponibili: ' + lastError + '.' : 'Nessun dato: tocca Aggiorna.';
             }
+            if (shown.length && list.length && (!shown[view.sel] || !list[view.sel] || shown[view.sel].id !== list[view.sel].id)) {
+                const keep = shown[view.sel] && list.findIndex((x) => x.id === shown[view.sel].id);
+                view.sel = keep >= 0 ? keep : 0;
+            }
+            if (view.sel >= list.length) view.sel = 0;
             shown = list;
             trend = sz && sz.zone.centre ? TR.compute(hist, sz.zone, Object.assign({}, c, { from: sz.from })) : null;
-            if (trend) ui.text('TREND_INFO', trend.line);
-            else ui.text('TREND_INFO', Object.keys(hist.days).length < 2 ? 'Andamento prezzi: raccolgo i prezzi di ogni giorno, da domani ti dico se in zona salgono o scendono'
-                : 'Andamento prezzi: pochi distributori da confrontare con ieri');
-            ui.visible('TREND_INFO', !!(sz && sz.zone.centre));
             maybeTrendAlert();
-            const pend = LOG.pending(diary);
-            if (pend) {
-                ui.text('LOG_INFO', 'Rifornimento trovato: +' + num1(pend.litres) + ' l a ' + kmInt(pend.km) + ' km. Tocca il distributore dove hai fatto benzina');
-                ui.visible('BTN_SKIP', true);
-            } else {
-                const sm = LOG.summary(diary, Date.now()), lt = diary.lastClosed;
-                if (lt && Date.now() - lt.end < 6 * 3600 * 1000) ui.text('LOG_INFO', 'Ultimo viaggio: ' + tripText(lt));
-                else ui.text('LOG_INFO', sm.l100 !== null ? 'Consumo reale ' + num1(sm.l100) + ' l/100 km' + (sm.eurKm !== null ? ' · ' + sm.eurKm.toFixed(3).replace('.', ',') + ' €/km' : '') +
-                    ' · questo mese ' + sm.month.eur.toFixed(2).replace('.', ',') + ' €' : carSignals ? 'Diario: il consumo compare dopo due rifornimenti' : 'Diario: aspetto il livello del serbatoio dall\'auto');
-                ui.visible('BTN_SKIP', false);
-            }
             publishState(list);
-            // the modalità officina: the diary, the trips and the phone's channel out of sight
             const wOn = !!(workshop && workshop.on());
-            ui.visible('BTN_DIARY', !wOn); ui.visible('BTN_PHONE', !wOn); ui.visible('LOG_INFO', !wOn);
-            if (wOn) ui.visible('BTN_SKIP', false);
-            ui.text('BTN_OFFICINA', wOn ? 'Modalità officina attiva · esci con il PIN' : 'Modalità officina');
             if (wOn && (ui.isVisible('DIARY') || ui.isVisible('PHONE'))) ui.open('MAIN');
-            if (status) info += ' · ' + status;
-            else if (lastError) info += ' · ultimo aggiornamento non riuscito: ' + lastError;
-            ui.text('MENU_INFO', info);
-            for (let i = 0; i < ROWS; i++) {
-                const name = 'ROW_' + (i + 1), s = list[i];
-                if (!s) { ui.visible(name, false); continue; }
-                const day = reportDay(s.at);
-                ui.cells(name, 0, {
-                    Text1stRow: euro(s.price) + '   ·   ' + kmText(s.km) + '   ·   ' + (s.brand || 'Pompa bianca') + (c.mode === 'any' ? (s.self ? ' (self)' : ' (servito)') : ''),
-                    Text2ndRow: (typeof s.full === 'number' ? (i === 0 && settings.get('sort') !== 'price' ? '★ Conviene: ' : '') + 'pieno ' + eur2(s.full) + ' (strada ' + eur2(s.trip) + ')' +
-                        (i > 0 && list[0] && typeof list[0].full === 'number' ? ' · +' + eur2(Math.max(0, s.full - list[0].full)) + ' rispetto al primo' : '') + ' · ' : '') +
-                        title(s.addr) + ', ' + title(s.comune) + (day ? ' · comunicato il ' + day : ''),
-                });
-                ui.visible(name, true);
-            }
+            if (status) { view.status = status; view.statusUntil = Date.now() + 7000; }
+            else if (lastError && !list.length) { view.status = null; }
+            const pend = LOG.pending(diary), sm = LOG.summary(diary, Date.now()), lt = diary.lastClosed;
+            const tank = Number(settings.get('tank')) || 42, range = lastRange !== null ? lastRange : typeof diary.lastRange === 'number' ? diary.lastRange : null;
+            const thr = Number(settings.get('rangeAlert')) || 0, kml = sm.l100 ? 100 / sm.l100 : null;
+            const mesi = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+            const series = sz && sz.zone.centre ? TR.series(hist, sz.zone, Object.assign({}, c, { from: sz.from }), view.days) : [];
+            const w = meteo.card();
+            view.vm = {
+                range, rangeLow: range !== null && thr > 0 && range < thr,
+                tankPct: lastLevel !== null ? lastLevel / tank : null,
+                tankLine: (lastLevel !== null ? num1(lastLevel) + ' l su ' + tank : 'serbatoio ' + tank + ' l') + (kml ? ' · ' + num1(kml) + ' km/l reali' : ' · km/l dopo 2 pieni'),
+                workshop: wOn,
+                monthLabel: mesi[new Date().getMonth()], monthEur: sm.month.eur.toFixed(2).replace('.', ',') + ' €',
+                eurKm: sm.eurKm !== null ? sm.eurKm.toFixed(3).replace('.', ',') : null,
+                trip1: lt ? (() => {
+                    // the streets come with the phone's CarPlay messages (report.js placeTrips puts them on the diary's trips)
+                    const tr = (diary.trips || []).filter((t) => t.start === lt.start)[0] || lt, pn = (q) => q ? title(q.via || q.comune || '') : '';
+                    return tr.from && tr.to && pn(tr.from) && pn(tr.to) ? pn(tr.from) + ' – ' + pn(tr.to) : 'Il ' + dateText(lt.start);
+                })() : 'Nessun viaggio ancora',
+                trip2: lt ? tripText(lt) : 'Il diario si riempie da solo guidando',
+                head: FUEL_NAME[c.fuel] + ' ' + MODE_NAME[c.mode] + ' · costo reale del pieno',
+                when: zone && zone.pricesDate ? 'prezzi del ' + dayMonth(zone.pricesDate) : '',
+                pending: pend && !wOn ? 'Rifornimento trovato: +' + num1(pend.litres) + ' l. Tocca dove hai fatto benzina' : null,
+                stations: list.map((x) => ({
+                    id: x.id, brand: x.brand || 'Pompa bianca',
+                    title: (x.brand || 'Pompa bianca') + ' · ' + title(x.addr),
+                    sub: kmText(x.km) + (typeof x.full === 'number' ? ' · pieno ' + eur2(x.full) : '') +
+                        (list[0] && x !== list[0] && typeof x.full === 'number' && typeof list[0].full === 'number' ? ' (+' + eur2(Math.max(0, x.full - list[0].full)).replace(' €', '') + ')' : '') +
+                        ' · ' + title(x.comune),
+                    price: x.price.toFixed(3).replace('.', ','), mode: x.self ? 'self' : 'servito',
+                })),
+                bestTag: settings.get('sort') !== 'price', empty,
+                sel: view.sel, page: view.page,
+                goLabel: list.length ? 'Portami lì · ' + ((list[view.sel] && list[view.sel].brand) || 'Pompa bianca') : 'Portami lì',
+                status: null,
+                days: view.days, series, trend,
+                advice: trend ? (trend.kind === 'up' ? 'In salita: fai il pieno oggi' : trend.kind === 'down' ? 'In calo: se puoi, aspetta' : 'Prezzi stabili in zona')
+                    : Object.keys(hist.days).length < 2 ? 'Da domani ti dico se salgono o scendono' : 'Pochi distributori da confrontare',
+                meteo: w ? w.val + ' · ' + w.sub : http.online() ? 'in arrivo' : 'serve internet',
+                nav: wOn ? [{ key: 'officina', label: 'Officina', on: true }, { key: 'refresh', label: 'Aggiorna' }]
+                    : [{ key: 'diary', label: 'Diario' }, { key: 'phone', label: 'Telefono' }, { key: 'officina', label: 'Officina' }, { key: 'refresh', label: 'Aggiorna' }],
+            };
         }
+        // the page's taps and the controller's presses (the kit's focus ring runs over the same targets)
+        function act(what, arg) {
+            const vm = view.vm;
+            if (what === 'select') {
+                const s = shown[arg];
+                if (!s) return;
+                if (LOG.pending(diary) && !(workshop && workshop.on())) {
+                    LOG.setStation(diary, s.price, (s.brand || 'Pompa bianca') + ', ' + title(s.addr) + ', ' + title(s.comune));
+                    saveDiary(); log.info('refuel: station ' + s.id + ' at ' + s.price);
+                    render('Rifornimento salvato: ' + (s.brand || 'Pompa bianca') + ' ' + euro(s.price));
+                    return;
+                }
+                if (view.sel === arg) { takeMeThere(s); return; }       // a second tap on the selected one: go
+                view.sel = arg; render();
+            } else if (what === 'go') { if (shown[view.sel]) takeMeThere(shown[view.sel]); }
+            else if (what === 'more') { view.page = (view.page + 1) % Math.max(1, arg); render(); }
+            else if (what === 'days') { view.days = arg; render(); }
+            else if (what === 'skip') { if (LOG.skip(diary)) { saveDiary(); render('Rifornimento ignorato'); } }
+            else if (what === 'nav') {
+                if (arg === 'diary') { renderDiary(); ui.open('DIARY'); }
+                else if (arg === 'phone') openPhone();
+                else if (arg === 'officina') { entry.msg = ''; renderWorkshop(); ui.open('OFFICINA'); }
+                else if (arg === 'refresh') refresh('button');
+            }
+            void vm;
+        }
+        const btn = (cv, key, x, y, w, h, fn, r) => FS.button(cv, key, x, y, w, h, () => { try { fn(); } catch (e) { log.error('tap ' + key, e); } }, { r: r != null ? r : 12, slop: 4 });
+        FS.setup(ctx);
+        ctx.loop('MAIN', 5, () => {
+            const cv = ctx.canvas(1600, 520), A = FS.area(cv);
+            if (cv.chrome) G.frame(cv, ctx.theme(), ['Carburante'], 0, []);
+            if (!view.vm) render();
+            const vm = Object.assign({}, view.vm, { status: Date.now() < view.statusUntil ? view.status : null, sel: view.sel, page: view.page });
+            DASH.draw(cv, A, vm, { btn, act });
+        });
 
         /* ---------- the download ---------- */
         async function refresh(why) {
@@ -451,18 +511,6 @@ mgu.run({
             ui.visible('BTN_UNDO', rs.length > 0);
             ui.text('REPORT_INFO', reportMsg || 'Riepilogo spese: percorsi per via di partenza e di arrivo, rifornimenti e totali, in pagina (PDF) e CSV sul telefono');
         }
-        for (let i = 1; i <= ROWS; i++) {
-            const n = i;
-            ui.onClick('ROW_' + n, () => {
-                const s = shown[n - 1];
-                if (!s) return;
-                if (!LOG.pending(diary)) { takeMeThere(s); return; }
-                LOG.setStation(diary, s.price, (s.brand || 'Pompa bianca') + ', ' + title(s.addr) + ', ' + title(s.comune));
-                saveDiary();
-                log.info('refuel: station ' + s.id + ' at ' + s.price);
-                render();
-            });
-        }
         /** "Portami lì": a notification on the phone that opens Waze (or Apple Maps) on the station; CarPlay then shows it. */
         let sentTo = null;
         function takeMeThere(s) {
@@ -480,7 +528,6 @@ mgu.run({
             log.info('take me there: ' + s.id);
             render(ok ? 'inviato al telefono: tocca la notifica per aprire Waze' : 'notifiche spente nelle impostazioni: attivale per "Portami lì"');
         }
-        ui.onClick('BTN_SKIP', () => { if (LOG.skip(diary)) { saveDiary(); render(); } });
         ui.onClick('BTN_DIARY', () => { renderDiary(); ui.open('DIARY'); });
         /* ---------- the monthly report ---------- */
         let reportBusy = false, reportMsg = '';
@@ -586,7 +633,8 @@ mgu.run({
                 logMsg = st === 200 ? 'Log inviati al telefono (app ntfy, canale -avvisi)' : 'Log non inviati: HTTP ' + st;
             }, (e) => { logMsg = 'Log non inviati: ' + (e.message || e); }).then(() => ui.text('LOG_INFO_PHONE', logMsg));
         });
-        ui.onClick('BTN_PHONE', () => {
+        ui.onClick('BTN_PHONE', () => openPhone());
+        function openPhone() {
             ui.text('PHONE_1', 'Canale della tua auto: ' + phone.topic);
             ui.text('PHONE_2', 'Stato: ' + phone.status() + ' · ' + notifier.status() + ' · Nome nel benvenuto: ' + (who.name || 'nessuno'));
             ui.text('PHONE_TEXT', 'Sull\'iPhone, app Comandi > Automazione > Nuova > CarPlay > Si connette > Esegui subito.\n' +
@@ -600,7 +648,7 @@ mgu.run({
                 'La posizione resta valida 60 minuti; senza, l\'app usa la zona delle impostazioni. Il canale è segreto: non condividerlo (chi lo conosce può leggere la posizione inviata, ntfy.sh la tiene circa 12 ore).');
             ui.text('LOG_INFO_PHONE', logMsg || 'Qualcosa non va? "Invia i log al telefono" e inoltrali: si capisce subito il problema');
             ui.open('PHONE');
-        });
+        }
         settings.onChange((k) => {
             if ((k === 'zone' || k === 'gps') && !fresh()) refresh(k + ' changed');
             else render();

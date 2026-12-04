@@ -99,3 +99,12 @@ and posts `salvato AAAA-MM` to the car's channel. Once the car has heard that wo
 the month before again every 6 hours until the phone says it saved it. `report` from the phone (or the diary's button)
 sends a month's report again at any time: `report`, `report novembre`, `report questo`, `report 2026-10`.
 
+## The drawn main page (0.12.0)
+
+The main page is drawn (`fuel/dash.js`, full screen as IPTV) instead of BMW's list: your car on the left (range
+and the tank's bar, real km/l, the month's spending and €/km, the last trip), the stations in the middle (brand badge,
+price, the full tank's real cost road included, "conviene" on the best; tap one to select it, again or *Portami lì* to
+send it to the phone; a refuel found: tap where you filled up, or *Salta*), the zone's median price over 7 or 14
+days on the right with the advice and the weather, and the buttons to Diario, Telefono, Officina and Aggiorna. The
+iDrive controller moves over the same buttons. Text in Inter (OFL, `data/fonts`, as IPTV), the € in the kit's font.
+

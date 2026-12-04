@@ -2,7 +2,7 @@
   "id": "mas_carburante",
   "title": "Carburante",
   "description": "I distributori più economici vicino a te, dai prezzi ufficiali del MIMIT (open data, aggiornati ogni giorno alle 8), e il diario dei rifornimenti con il consumo reale: i rifornimenti li trova da sola dal livello del serbatoio e dal contachilometri, tu tocchi il distributore dove hai fatto benzina. Modalità officina: quando lasci l'auto a un meccanico nasconde i tuoi dati nelle nostre app dietro un PIN, registra il giro e te lo manda sul telefono. Solo lettura: non scrive nulla sull'auto. Internet dallo Store (mgu-uplink).",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "vendor": "mas",
   "loggingId": "MSF1",
   "mguHmi": [
@@ -32,104 +32,29 @@
   "screens": [
     {
       "name": "MAIN",
-      "kind": "menu",
+      "kind": "canvas",
       "title": "Carburante",
-      "settings": true,
-      "items": [
+      "fullscreen": true,
+      "buttons": [
         [
-          "text",
-          "MENU_INFO",
-          "Carico i prezzi..."
-        ],
-        [
-          "text",
-          "TREND_INFO",
-          ""
-        ],
-        [
-          "text",
-          "LOG_INFO",
-          ""
-        ],
-        [
-          "button",
-          "BTN_SKIP",
-          "Non ho fatto benzina in questi"
-        ],
-        [
-          "tworow",
-          "ROW_1",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_2",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_3",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_4",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_5",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_6",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_7",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_8",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_9",
-          ""
-        ],
-        [
-          "tworow",
-          "ROW_10",
-          ""
-        ],
-        [
-          "button",
           "BTN_REFRESH",
-          "Aggiorna i prezzi"
+          "Aggiorna"
         ],
         [
-          "button",
-          "BTN_PHONE",
-          "Collega iPhone (posizione GPS)"
-        ],
-        [
-          "button",
           "BTN_DIARY",
-          "Diario rifornimenti e consumo"
+          "Diario"
         ],
         [
-          "button",
+          "BTN_PHONE",
+          "Telefono"
+        ],
+        [
           "BTN_OFFICINA",
-          "Modalità officina"
+          "Officina"
         ],
         [
-          "text",
-          "MENU_SOURCE",
-          "Tocca un distributore per andarci: Waze sul telefono · Fonte: MIMIT, Osservaprezzi carburanti (IODL 2.0)"
+          "BTN_SETTINGS",
+          "Impostazioni"
         ]
       ]
     },
@@ -629,5 +554,8 @@
         ]
       ]
     }
+  ],
+  "needs": [
+    "renderer"
   ]
 }
