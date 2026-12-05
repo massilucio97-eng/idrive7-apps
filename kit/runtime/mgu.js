@@ -160,6 +160,8 @@ class Ui {
         this._visHandlers = [];
         this._focus = Object.create(null);    // stateName -> false while a popup covers it
         this._focusHandlers = [];
+        this._raised = [];                    // our screens, in the order they came to the front (topScreen)
+        this._topHandlers = [];
         this.timing = { png: 0, push: 0 };    // ms spent encoding / handing images to the HMI
         this._cnText = new HmiText();
     }
@@ -207,7 +209,26 @@ class Ui {
         const c = this.comp(name);
         if (c) c.on('action', (ev) => { log.info('click ' + name); Promise.resolve().then(() => fn(ev || {})).catch((e) => log.error('click ' + name, e)); });
     }
-    open(stateName) { return this.rhmi ? this._try('open ' + stateName, this.rhmi.openState(stateName)) : Promise.resolve(); }
+    open(stateName) { this._raise(stateName); return this.rhmi ? this._try('open ' + stateName, this.rhmi.openState(stateName)) : Promise.resolve(); }
+    /**
+     * Which of our screens is in front: the visible one raised last (from RideTube's kit). The HMI's stack keeps a
+     * screen listed (so visible) while another of ours covers it, e.g. a list opened from a drawn page: without this
+     * the drawn page stayed over it. null when none of the visible ones was ever raised.
+     */
+    topScreen() {
+        for (let i = this._raised.length - 1; i >= 0; i--) if (this.isVisible(this._raised[i])) return this._raised[i];
+        return null;
+    }
+    onTop(fn) { this._topHandlers.push(fn); }
+    _raise(stateName) {
+        const was = this.topScreen();
+        this._raised = this._raised.filter((n) => n !== stateName).concat([stateName]);
+        this._topChanged(was);
+    }
+    _topChanged(was) {
+        const now = this.topScreen();
+        if (now !== was) this._topHandlers.forEach((fn) => { try { fn(now); } catch (e) { log.error(e); } });
+    }
     close(stateName) { return this.rhmi ? this._try('close ' + stateName, this.rhmi.closeState(stateName)) : Promise.resolve(); }
     isVisible(stateName) { return !!this._visible[stateName]; }
     /** false while an HMI popup covers the (visible) screen */
@@ -233,6 +254,7 @@ class Ui {
     }
     _setVisible(stateName, on, src) {
         if (this._visible[stateName] === on) return;
+        const top = this.topScreen();
         const was = this._visible[stateName];
         this._visible[stateName] = on;
         if (was !== undefined) this._popupNote(stateName, 'hidden', !on, src || 'visible event');
@@ -241,6 +263,7 @@ class Ui {
         if (on) Object.keys(this._img).forEach((k) => { this._img[k].lastPx = null; });      // push the next frame for sure
         log.debug('state ' + stateName + (on ? ' visible' : ' hidden'));
         this._visHandlers.forEach((fn) => { try { fn(stateName, on); } catch (e) { log.error(e); } });
+        this._topChanged(top);
     }
 
     /**
@@ -733,7 +756,7 @@ async function runInner(impl) {
     const tracked = (SPEC.screens || []).concat(SPEC.settings && SPEC.settings.length ? [{ name: 'SETTINGS' }] : []);
     const wireTracked = () => tracked.forEach((s) => {
         const st = ui.comp(s.name);
-        if (st && st.on) st.on('visible', (ev) => ui._setVisible(s.name, !!(ev && ev.visible), 'visible event'));
+        if (st && st.on) st.on('visible', (ev) => { if (ev && ev.visible) ui._raise(s.name); ui._setVisible(s.name, !!(ev && ev.visible), 'visible event'); });
         // a popup over the screen (options, warnings, calls) takes its focus: the display hides
         // the GPU overlay meanwhile, so the popup is never covered
         if (st && st.on) st.on('focus', (ev) => ui._setFocus(s.name, !(ev && ev.focus === false)));
@@ -780,7 +803,7 @@ async function runInner(impl) {
         opening = map
             .then(() => (mainState && mainState.updateResources ? mainState.updateResources().catch(() => {}) : null))
             .then(() => ui.rhmi.openEntryState(uuid))
-            .then(() => ui._setVisible(mainName, true))
+            .then(() => { ui._raise(mainName); ui._setVisible(mainName, true); })
             .catch((e) => log.error('open entry state', e))
             .then(() => { opening = null; });
         return opening;

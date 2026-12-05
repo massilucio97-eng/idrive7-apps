@@ -113,6 +113,7 @@ class Display {
             if (!v) this.closeSheet();
             this._syncVisible();
         });
+        if (this.ui.onTop) this.ui.onTop(() => this._syncVisible());    // a list of ours over the page, or back
         if (this.ui.onFocus) this.ui.onFocus((name) => { if (name === this.screen.name) { this._syncVisible(); this._lost(); } });
         settings.onChange((k) => {
             if (k === 'layout' || k === 'renderer') this.closeSheet();
@@ -601,7 +602,10 @@ class Display {
     /** the screen is up and not covered by an HMI popup */
     _shown() {
         // the HMI's settings screen over ours (no drawn settings: another renderer, software): it shows, not our picture
-        return this.ui.isVisible(this.screen.name) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.screen.name));
+        // and none of our other screens in front of it (a list opened from the drawn page: the HMI's stack lists both)
+        const top = this.ui.topScreen ? this.ui.topScreen() : null;
+        return this.ui.isVisible(this.screen.name) && !this.ui.isVisible('SETTINGS') && (!this.ui.hasFocus || this.ui.hasFocus(this.screen.name))
+            && (top === null || top === this.screen.name);
     }
 
     _syncVisible() {
