@@ -2,7 +2,7 @@
   "id": "mas_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ in italiano (fork di Hyperionism/idrive7-cockpit-plus): mappa CarPlay/Waze a tutto schermo sul quadro, schede di navigazione, velocità digitale e dati motore su quadro e HUD",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",

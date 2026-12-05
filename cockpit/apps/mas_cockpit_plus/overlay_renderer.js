@@ -2172,7 +2172,8 @@ class OverlayRenderer {
         const pal = cabinHvacPalette(hvacMode);
         const cx = Math.round(cv.w / 2);
 
-        drawTextOutline(cv, tr('CABIN'), cx, 17, 11, '#9ab0c9', { font: 'bold', align: 'center' });
+        const cabLab = tr('CABIN'), cabSz = Math.max(8, Math.min(11, Math.floor(11 * (cv.w - 4) / Math.max(1, cv.textWidth(cabLab, 11, { font: 'bold' })))));
+        drawTextOutline(cv, cabLab, cx, 17, cabSz, '#9ab0c9', { font: 'bold', align: 'center' });
 
         let numSz = 20;
         let unitSz = 14;

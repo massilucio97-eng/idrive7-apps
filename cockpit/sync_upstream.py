@@ -28,6 +28,10 @@ PATCHES = [
     ('overlay_renderer.js',
      "const etaPrefix = eta.text ? (isZh ? (eta.text + ' ' + arriveWord) : ('ETA ' + eta.text)) : '';",
      "const etaPrefix = eta.text ? (isZh ? (eta.text + ' ' + arriveWord) : ((lang === 'it' ? 'Arrivo ' : 'ETA ') + eta.text)) : '';"),
+    ('overlay_renderer.js',
+     "        drawTextOutline(cv, tr('CABIN'), cx, 17, 11, '#9ab0c9', { font: 'bold', align: 'center' });",
+     "        const cabLab = tr('CABIN'), cabSz = Math.max(8, Math.min(11, Math.floor(11 * (cv.w - 4) / Math.max(1, cv.textWidth(cabLab, 11, { font: 'bold' })))));\n"
+     "        drawTextOutline(cv, cabLab, cx, 17, cabSz, '#9ab0c9', { font: 'bold', align: 'center' });"),
 ]
 
 
