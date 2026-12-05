@@ -51,6 +51,14 @@ The iPhone's screen mirrored on the centre screen (also with wireless CarPlay), 
 the head unit, by **aurelmarius**: copied unchanged with its service, so the Store installs both from here
 (see NOTICE.md). Restart the head unit once after the first install.
 
+### Cockpit+ in italiano (`cockpit/`, from Hyperionism/idrive7-cockpit-plus)
+
+The CarPlay / Waze map full screen on the instrument cluster, turn cards, digital speed and engine data on the cluster
+and in the HUD, by **Hyperionism** (GPL-3.0), translated into Italian: every menu, label and alert, metric units and
+"Arrivo" in the ETA. It still needs upstream's components (cluster-render, waze-on-cluster, cockpit-fullview): keep the
+Hyperionism source (Release) in the Store. `cockpit/sync_upstream.py` brings in upstream's updates and lists the new
+strings to translate.
+
 ### IPTV improvements (`apps/amn_iptv`, `native/amn-iptv`, `native/tvh-player`)
 - **Stretch** picture mode: full screen, stretched instead of cropped or letterboxed (change in `tvh-player`,
   rebuilt by this fork's GitHub Actions).
@@ -74,6 +82,7 @@ the head unit, by **aurelmarius**: copied unchanged with its service, so the Sto
 | [IPTV](apps/amn_iptv/README.md) | Your own Xtream Codes IPTV account's live channels on the centre screen, UHF-style: favourites, TV guide, categories, search, full-screen player. Needs the **IPTV service** (same source). Your login stays on your car. |
 | [HUD](apps/amn_hudlyrics/README.md) | Synced lyrics for the song playing over CarPlay, one line at a time in the head-up display (experimental, off until switched on), and a Now Playing page on the centre screen. In Sport a rev tach replaces the lyrics (Redline's Ramp layout, after the G80 M3 / M4), back to the lyrics in Comfort, Eco Pro and Adaptive. |
 | [Side View](apps/amn_sideview/README.md) | The camera on the side you signal, on the instrument cluster: left signal, the left camera; right signal, the right camera; hazards, nothing. Turn signals read from the car's light module. Needs the 360 cameras (Surround View) and the **Cluster renderer** and **Side View camera** tools (the camera tool is Robert Nisipeanu's waze-on-cluster, GPL, with Side View's settings). |
+| Cockpit+ (`cockpit/apps/mas_cockpit_plus`) | Hyperionism's Cockpit+ in Italian: map full screen on the cluster, nav cards, speed and engine data on cluster and HUD. |
 | [Carburante](apps/mas_carburante/README.md) | **New in this fork.** Fuel prices around you, refuel diary with real km/l, trip costs, price trend, welcome screen, monthly report and phone notifications. |
 
 ## Install

@@ -35,6 +35,23 @@
       "id": "aurelm-myairplay",
       "kind": "tool",
       "path": "native/aurelm-myairplay"
+    },
+    {
+      "id": "mas_cockpit_plus",
+      "kind": "app",
+      "path": "cockpit/apps/mas_cockpit_plus",
+      "build": {
+        "python": "cockpit/vendor/cauliflowermossgrape-idrive7-apps/kit/tools/build.py",
+        "args": [
+          "--app-root",
+          "cockpit",
+          "--language",
+          "it",
+          "--omit-sdk",
+          "{id}"
+        ],
+        "output": "cockpit/dist/{id}@{version}.tgz"
+      }
     }
   ]
 }

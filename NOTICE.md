@@ -53,3 +53,12 @@ myAirPlay (`apps/aurelm_myairplay`, `native/aurelm-myairplay`, `native/uxplay-mg
   the one of the author's package `aurelm-myairplay@1.0.1.tgz` (release v1.5.16); its source is in `native/uxplay-mgu`.
   Only the app's version is changed (1.0.3), and the kit's `parked.js` takes the author's `strict` option.
 
+Cockpit+ (`cockpit/`):
+
+- **Hyperionism/idrive7-cockpit-plus** (commit bae7cef, version 0.9.22, **GPL-3.0-only**, `cockpit/LICENSE`): the app,
+  copied as `cockpit/apps/mas_cockpit_plus` with its vendored kit (`cockpit/vendor/cauliflowermossgrape-idrive7-apps`,
+  MIT) and `cockpit/shared/`. Changed by this fork: the app id, version and repository link, an Italian catalogue
+  (`kit/runtime/locales/it.json`, our translation), the Italian option in *Lingua*, metric units by default and
+  "Arrivo" in the ETA (the changes are listed in `cockpit/sync_upstream.py`). The licences of what Cockpit+ bundles
+  are in the app's `bundleNotices` (Noto fonts OFL-1.1, Ubuntu Font Licence, jpeg-js Apache-2.0, cluster-render client
+  MPL-2.0).
