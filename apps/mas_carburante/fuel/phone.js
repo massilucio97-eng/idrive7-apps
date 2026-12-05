@@ -126,7 +126,7 @@ function parseSaved(text) {
     return t ? t[1] + '-' + t[2] : null;
 }
 
-function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved) {
+function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved, onLog) {
     const t = topicFile(dataDir);
     let pos = null, busy = false, error = null, lastLogged = 0, places = [], carplay = [], polledAt = 0;
     function poll() {
@@ -142,6 +142,7 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSave
             if (nm !== null && (!name || m.time >= name.time)) name = { name: nm, time: m.time };
             const oc = parseOfficina(m.message);
             if (oc) { cmds.push({ cmd: oc, time: m.time * 1000 }); return; }
+            if (/^\s*logs?\s*$/i.test(String(m.message || ''))) { if (onLog) { try { onLog(m.time * 1000); } catch (e) { log.warn('phone: log: ' + e.message); } } return; }
             const sv = parseSaved(m.message);
             if (sv) { if (onSaved) { try { onSaved(sv, m.time * 1000); } catch (e) { log.warn('phone: saved: ' + e.message); } } return; }
             const rp = parseReport(m.message);

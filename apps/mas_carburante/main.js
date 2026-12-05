@@ -144,7 +144,14 @@ mgu.run({
                 sendReport(y, m, 'phone');
             },
             // "salvato 2026-11": the phone's script (extras/report_salva.js) has the month's report in Files
-            (key) => { if (diary.reportSaved !== key) { diary.reportSaved = key; saveDiary(); log.info('report ' + key + ': saved on the phone'); } });
+            (key) => { if (diary.reportSaved !== key) { diary.reportSaved = key; saveDiary(); log.info('report ' + key + ': saved on the phone'); } },
+            // "log" from the phone: the app's log to the phone, also when its page cannot be reached
+            (at) => {
+                if (at <= (diary.logCmdAt || 0) || Date.now() - at > 10 * 60 * 1000) return;
+                diary.logCmdAt = at; saveDiary();
+                log.info('log asked from the phone');
+                sendLogs();
+            });
         const pos = () => (settings.get('gps') !== false ? phone.position() : null);
         const near = (z, p) => z && z.gps && z.centre && M.km(z.centre.lat, z.centre.lon, p.lat, p.lon) < MOVE_KM;
         const fresh = () => {
@@ -317,7 +324,12 @@ mgu.run({
         /* ---------- the screen ---------- */
         /* ---------- the main page, drawn (fuel/dash.js, 0.12.0) ---------- */
         const view = { sel: 0, page: 0, days: 14, status: null, statusUntil: 0, vm: null, drawErr: false };
+        // render() never throws (it runs from timers too: a throw there would stop the app); the error is kept for the page
         function render(status) {
+            try { renderNow(status); view.err = null; }
+            catch (e) { view.vm = null; view.err = e; if (!view.renderLogged) { view.renderLogged = true; log.error('render', e); } }
+        }
+        function renderNow(status) {
             const c = choice();
             const sz = shown_(), p = pos();
             const where = sz ? sz.label : p ? 'da te' : 'da ' + title(c.zone);
@@ -417,7 +429,18 @@ mgu.run({
         ctx.loop('MAIN', 5, () => {
             const cv = ctx.canvas(1600, 520), A = FS.area(cv);
             if (cv.chrome) G.frame(cv, ctx.theme(), ['Carburante'], 0, []);
+            let err = null;
             if (!view.vm) render();
+            err = view.err;
+            if (err || !view.vm) {
+                // never a black page: what went wrong, on the page and once in the log
+                if (err && !view.drawErr) { view.drawErr = true; log.error('render', err); }
+                cv.fillRect(0, 0, cv.w, cv.h, '#0b0d12');
+                cv.text('Carburante: errore nel preparare la pagina', A.x + 20, A.y + 60, 26, '#F0997B', { font: 'bold', literal: true });
+                cv.text(String(err && (err.stack || err.message) || 'nessun dato').split('\n').slice(0, 3).join('  |  ').slice(0, 160), A.x + 20, A.y + 100, 18, '#e8eaf0', { font: 'label', literal: true });
+                cv.text('Dal telefono manda "log" al canale dell\'auto per ricevere il log completo.', A.x + 20, A.y + 140, 18, '#8a92a6', { font: 'label', literal: true });
+                return;
+            }
             const vm = Object.assign({}, view.vm, { status: Date.now() < view.statusUntil ? view.status : null, sel: view.sel, page: view.page });
             try { DASH.draw(cv, A, vm, { btn, act }); }
             catch (e) {
@@ -630,7 +653,8 @@ mgu.run({
         ui.onClick('BTN_REFRESH', () => refresh('button'));
         // the app's log to the phone (app ntfy, channel -avvisi), as a text file
         let logMsg = '';
-        ui.onClick('BTN_LOGS', () => {
+        ui.onClick('BTN_LOGS', () => sendLogs());
+        function sendLogs() {
             if (!http.online()) { logMsg = 'Log non inviati: auto offline'; ui.text('LOG_INFO_PHONE', logMsg); return; }
             const text = APPLOG.tail(ctx.dataDir, 'mas_carburante', 600, ['canale: ' + phone.topic.slice(0, 8) + '…', 'stato: ' + phone.status() + ' · ' + notifier.status()]);
             ui.text('LOG_INFO_PHONE', 'Invio i log...');
@@ -638,7 +662,7 @@ mgu.run({
                 filename: 'carburante-log.txt', tags: 'page_facing_up' }).then((st) => {
                 logMsg = st === 200 ? 'Log inviati al telefono (app ntfy, canale -avvisi)' : 'Log non inviati: HTTP ' + st;
             }, (e) => { logMsg = 'Log non inviati: ' + (e.message || e); }).then(() => ui.text('LOG_INFO_PHONE', logMsg));
-        });
+        }
         ui.onClick('BTN_PHONE', () => openPhone());
         function openPhone() {
             ui.text('PHONE_1', 'Canale della tua auto: ' + phone.topic);
