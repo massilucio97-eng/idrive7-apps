@@ -426,8 +426,13 @@ mgu.run({
         }
         const btn = (cv, key, x, y, w, h, fn, r) => FS.button(cv, key, x, y, w, h, () => { try { fn(); } catch (e) { log.error('tap ' + key, e); } }, { r: r != null ? r : 12, slop: 4 });
         FS.setup(ctx);
-        ctx.loop('MAIN', 5, () => {
+        // the frame is drawn into cv and then handed to the screen (ui.image): without it the page stays black
+        ctx.loop('MAIN', 5, async () => {
             const cv = ctx.canvas(1600, 520), A = FS.area(cv);
+            drawMain(cv, A);
+            try { await ui.image('MAIN_GFX', cv); } catch (e) { if (!view.imgErr) { view.imgErr = true; log.error('present', e); } }
+        });
+        function drawMain(cv, A) {
             if (cv.chrome) G.frame(cv, ctx.theme(), ['Carburante'], 0, []);
             let err = null;
             if (!view.vm) render();
@@ -449,7 +454,7 @@ mgu.run({
                 cv.fillRect(0, 0, cv.w, cv.h, '#0b0d12');
                 cv.text('Errore nel disegno della pagina: ' + (e && e.message || e), A.x + 20, A.y + 60, 24, '#F0997B', { font: 'label', literal: true });
             }
-        });
+        }
 
         /* ---------- the download ---------- */
         async function refresh(why) {
