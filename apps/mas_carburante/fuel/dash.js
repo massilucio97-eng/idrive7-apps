@@ -208,7 +208,7 @@ function right(cv, x, y, w, h, vm, ui) {
     let ax = x + 14;
     if (t && (t.kind === 'up' || t.kind === 'down')) {       // the kit's fonts draw no arrows: a small triangle
         const m = cy + ah / 2, d = t.kind === 'up' ? -1 : 1;
-        cv.triangle([[ax, m - 6 * d], [ax + 14, m - 6 * d], [ax + 7, m + 6 * d]], col[1]);
+        cv.quad([[ax, m - 6 * d], [ax + 14, m - 6 * d], [ax + 7, m + 6 * d], [ax + 7, m + 6 * d]], col[1]);   // quad: the GPU recorder has no triangle()
         ax += 24;
     }
     T(cv, fit(cv, vm.advice, 16, w - (ax - x) - 14, F.b), ax, cy + 28, 16, col[1], F.b);

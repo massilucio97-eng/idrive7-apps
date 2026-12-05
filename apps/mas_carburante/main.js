@@ -316,7 +316,7 @@ mgu.run({
 
         /* ---------- the screen ---------- */
         /* ---------- the main page, drawn (fuel/dash.js, 0.12.0) ---------- */
-        const view = { sel: 0, page: 0, days: 14, status: null, statusUntil: 0, vm: null };
+        const view = { sel: 0, page: 0, days: 14, status: null, statusUntil: 0, vm: null, drawErr: false };
         function render(status) {
             const c = choice();
             const sz = shown_(), p = pos();
@@ -419,7 +419,13 @@ mgu.run({
             if (cv.chrome) G.frame(cv, ctx.theme(), ['Carburante'], 0, []);
             if (!view.vm) render();
             const vm = Object.assign({}, view.vm, { status: Date.now() < view.statusUntil ? view.status : null, sel: view.sel, page: view.page });
-            DASH.draw(cv, A, vm, { btn, act });
+            try { DASH.draw(cv, A, vm, { btn, act }); }
+            catch (e) {
+                // never a black page: the error on it, and once in the log
+                if (!view.drawErr) { view.drawErr = true; log.error('draw', e); }
+                cv.fillRect(0, 0, cv.w, cv.h, '#0b0d12');
+                cv.text('Errore nel disegno della pagina: ' + (e && e.message || e), A.x + 20, A.y + 60, 24, '#F0997B', { font: 'label', literal: true });
+            }
         });
 
         /* ---------- the download ---------- */
