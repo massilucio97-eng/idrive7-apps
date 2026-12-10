@@ -2,7 +2,7 @@
   "id": "mas_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ in italiano (fork di Hyperionism/idrive7-cockpit-plus): mappa CarPlay/Waze a tutto schermo sul quadro, schede di navigazione, velocità digitale e dati motore su quadro e HUD",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -12,7 +12,7 @@
     "redline_nav.js": "apps/redline/nav.js"
   },
   "bundleNotices": [
-    "Cockpit+ (mas_cockpit_plus, fork italiano di Hyperionism/idrive7-cockpit-plus 0.9.22) - GNU General Public License v3.0 (GPL-3.0, see LICENSE).",
+    "Cockpit+ (mas_cockpit_plus, fork italiano di Hyperionism/idrive7-cockpit-plus 0.9.26) - GNU General Public License v3.0 (GPL-3.0, see LICENSE).",
     "Built upon chyiz/idrive7-cluster-plus (GPL-3.0) with Cockpit+ 5AU lane guidance, iOS turn card, ETA pill, and adjustable layout.",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
@@ -31,7 +31,7 @@
   ],
   "requires": {
     "cluster-render": "2.9.9",
-    "waze-on-cluster": "2.9.5",
+    "waze-on-cluster": "2.9.7",
     "cockpit-fullview": "1.1.0"
   },
   "signals": {
@@ -195,8 +195,8 @@
       "coverArt": "rs"
     },
     "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": {
-      "_optional": "CarPlay media play/pause state and metadata fallback",
-      "_instances": "CarPlayMedia",
+      "_optional": "CarPlay, Bluetooth, USB, and Android Auto play/pause state, live metadata/lyrics, cover file path, and playback time",
+      "_instances": "*",
       "currentItemMetadata": "rs",
       "currentItemTime": "rs",
       "playerState": "rs"
@@ -415,6 +415,7 @@
       "repoLink": false,
       "settings": [
         "mapHostMode",
+        "nativeMapZoom",
         "mapBezelFeather",
         "mapBezelFeatherCustomPx",
         "clusterTurnCard",
@@ -610,7 +611,7 @@
       "options": [
         [
           "auto",
-          "Follow build default"
+          "Follow car language (Auto)"
         ],
         [
           "it",
@@ -1258,6 +1259,38 @@
         [
           "native",
           "Pure Stock Map (0x100 native dials & stock BC)"
+        ]
+      ]
+    },
+    {
+      "key": "nativeMapZoom",
+      "label": "Small/native map zoom",
+      "type": "choice",
+      "default": "140",
+      "options": [
+        [
+          "100",
+          "1.0x (Wide, full view)"
+        ],
+        [
+          "110",
+          "1.1x"
+        ],
+        [
+          "120",
+          "1.2x"
+        ],
+        [
+          "130",
+          "1.3x"
+        ],
+        [
+          "140",
+          "1.4x (default)"
+        ],
+        [
+          "150",
+          "1.5x (Closest, 1:1 crop)"
         ]
       ]
     },
@@ -2082,6 +2115,16 @@
             "at": 0,
             "factor": 1,
             "offset": -40,
+            "min": -40,
+            "max": 160,
+            "timeoutMs": 1000
+          },
+          {
+            "did": "DA12",
+            "bytes": 1,
+            "at": 0,
+            "factor": 1,
+            "offset": -48,
             "min": -40,
             "max": 160,
             "timeoutMs": 1000

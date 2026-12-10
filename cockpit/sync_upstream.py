@@ -20,8 +20,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, 'apps', 'mas_cockpit_plus')
 LOCALES = os.path.join(HERE, 'vendor', 'cauliflowermossgrape-idrive7-apps', 'kit', 'runtime', 'locales')
 
-# (file in the app, upstream text, our text)
+# (file in the app, or vendor/... from cockpit/, upstream text, our text)
 PATCHES = [
+    ('vendor/cauliflowermossgrape-idrive7-apps/kit/runtime/i18n.js',
+     "    if (/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(low) ||",
+     "    if (/^it(?:[-_][a-z]{2})?$/.test(low) || /italian|italiano/.test(low)) return 'it';    // the car in Italian: ours\n"
+     "    if (/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(low) ||"),
     ('units.js',
      "const fallbackPreset = (lang === 'zh-CN' || lang === 'zh-TW') ? METRIC_PRESET : US_PRESET;",
      "const fallbackPreset = (lang === 'zh-CN' || lang === 'zh-TW' || lang === 'it') ? METRIC_PRESET : US_PRESET;"),
@@ -54,7 +58,7 @@ def main():
     open(os.path.join(LOCALES, 'it.json'), 'w', encoding='utf-8').write(it)
 
     for name, a, b in PATCHES:
-        p = os.path.join(APP, name)
+        p = os.path.join(HERE, name) if name.startswith('vendor/') else os.path.join(APP, name)
         s = open(p, encoding='utf-8').read()
         if a not in s:
             sys.exit('%s: patch no longer applies (upstream changed this line):\n  %s' % (name, a))

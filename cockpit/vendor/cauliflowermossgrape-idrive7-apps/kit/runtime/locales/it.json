@@ -400,5 +400,15 @@
  "Sport (YouSheBiaoTiHei)": "Sportivo (YouSheBiaoTiHei)",
  "Gear display": "Indicazione della marcia",
  "TRIP AVG": "MEDIA VIAGGIO",
- "Italian": "Italiano"
+ "Italian": "Italiano",
+ "Follow car language (Auto)": "Come la lingua dell'auto (auto)",
+ "Small/native map zoom": "Zoom della mappa piccola/originale",
+ "1.0x (Wide, full view)": "1,0x (larga, vista completa)",
+ "1.1x": "1,1x",
+ "1.2x": "1,2x",
+ "1.3x": "1,3x",
+ "1.4x (default)": "1,4x (predefinito)",
+ "1.5x (Closest, 1:1 crop)": "1,5x (più vicina, ritaglio 1:1)",
+ "Dismissed via BC: ": "Chiuso con BC: ",
+ "Showing: ": "In mostra: "
 }

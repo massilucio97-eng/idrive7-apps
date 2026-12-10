@@ -55,7 +55,7 @@ myAirPlay (`apps/aurelm_myairplay`, `native/aurelm-myairplay`, `native/uxplay-mg
 
 Cockpit+ (`cockpit/`):
 
-- **Hyperionism/idrive7-cockpit-plus** (commit bae7cef, version 0.9.22, **GPL-3.0-only**, `cockpit/LICENSE`): the app,
+- **Hyperionism/idrive7-cockpit-plus** (commit acdd9e6, version 0.9.26, **GPL-3.0-only**, `cockpit/LICENSE`): the app,
   copied as `cockpit/apps/mas_cockpit_plus` with its vendored kit (`cockpit/vendor/cauliflowermossgrape-idrive7-apps`,
   MIT) and `cockpit/shared/`. Changed by this fork: the app id, version and repository link, an Italian catalogue
   (`kit/runtime/locales/it.json`, our translation), the Italian option in *Lingua*, metric units by default and
