@@ -22,7 +22,15 @@ const fs = require('fs');
 
 const ICAM = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 const SOCK = process.env.SIDEVIEW_CAM_SOCK || '/dev/shm/amn-sideview-cam/ctl.sock';
-const VIEW = { left: 3, right: 4, front: 1 };   // 0.3.1: front = the 360 system's front camera, without a signal
+const VIEW = { left: 3, right: 4, front: 1, rear: 2 };   // 0.3.1: front = the 360 system's front camera, without a signal
+// 0.6.0: the rear camera, for cars with the reversing camera alone (no 360 system, no Drive Recorder): which request
+// the camera unit takes is not known, so the app tries these in turn, keeps the first the unit confirms (rearIdx, saved)
+// and lists what each did on the Car check page. Seen on a 118i F40 at rest: OFF / RFK_REARVIEW / 0.
+const REAR = [
+    { name: 'DR rear', app: 'DR_ACTIVE', mode: 'MODE_MOSAIK', p: 2, stby: 'DR_STANDBY', num: [51, 50, 50] },
+    { name: 'RFK 0', app: 'RFK', mode: 'RFK_REARVIEW', p: 0, stby: 'OFF' },
+    { name: 'RFK 2', app: 'RFK', mode: 'RFK_REARVIEW', p: 2, stby: 'OFF' },
+];
 const WIRE = { CLIENT_INDIRECT: 1, DR_STANDBY: 50, DR_ACTIVE: 51, MODE_MOSAIK: 50 };
 const RECONNECT_MS = 5000, ATTACH_RETRY_MS = 10000;
 // 0.5.2: the camera unit confirms a view in about 0.1 s (currentState). It restarts itself when the car is switched
@@ -57,6 +65,8 @@ class Camera {
         this.want = null; this.asked = null; this.askErr = null;           // the side wanted, the one last asked of the unit
         this.sock = null; this.sockUp = false; this.buf = ''; this.tool = null; this.toolAt = 0; this.sockErr = null;
         this.onAt = 0;
+        this.rearFile = o.rearFile || null; this.rearIdx = 0; this.rearRes = {}; this.rearTried = 0;
+        try { const n = Number(fs.readFileSync(this.rearFile, 'utf8')); if (n >= 0 && n < REAR.length) { this.rearIdx = n; this.rearRes[n] = 'saved'; } } catch (e) { /* none yet */ }
         this.askedAt = 0; this.askTries = 0; this.reclaimAt = 0;     // 0.5.2: the unit's confirmation of a view
     }
 
@@ -91,6 +101,7 @@ class Camera {
         this.log.info('camera: ' + (side ? 'want ' + side + ' (view ' + VIEW[side] + ')' : 'none'));
         this._cluster();
         if (side) this.onAt = Date.now();
+        if (side === 'rear') { this.rearTried = 0; this.rearFail = false; }
         this._ask();
     }
 
@@ -128,23 +139,54 @@ class Camera {
         }, (e) => { this.attaching = false; this.attachErr = errText(e); this.log.warn('camera: attach ' + this.attachErr); });
     }
     /** The camera unit shows one of BMW's own camera screens (reversing, parking): hands off. */
-    parking() { const v = this.stateRaw; return !!(v && typeof v === 'object' && PARKING.test(String(enumName(v.application)))); }
+    parking() {
+        const v = this.stateRaw;
+        if (this.asked === 'rear' && this._rearShown()) return false;     // our own rear request, not BMW's reversing screen
+        return !!(v && typeof v === 'object' && PARKING.test(String(enumName(v.application))));
+    }
+    /** 0.6.0: the unit shows the rear request being tried. */
+    _rearShown() {
+        const v = this.stateRaw, c = REAR[this.rearIdx];
+        if (!v || typeof v !== 'object') return false;
+        const a = String(enumName(v.application));
+        return (a === c.app || (c.num && a === String(c.num[0]))) && (c.app !== 'DR_ACTIVE' || Number(v.perspective) === c.p);
+    }
+    /** 0.6.0: the rear request did not work: note it, try the next one (once round the list per wish). */
+    _rearNext(why) {
+        this.rearRes[this.rearIdx] = why;
+        this.log.info('camera: rear ' + REAR[this.rearIdx].name + ': ' + why);
+        this.rearTried++;
+        if (this.rearTried >= REAR.length) { this.rearFail = true; return; }
+        this.rearIdx = (this.rearIdx + 1) % REAR.length;
+        this.asked = undefined; this.askTries = 0;
+        this._ask();
+    }
+    /** 0.6.0: what each rear request did, for the Car check page. */
+    rearLines() {
+        return REAR.map((c, i) => 'Rear ' + c.name + ': ' + (this.rearRes[i] || (i === this.rearIdx && this.want === 'rear' ? 'trying' : 'not tried')));
+    }
     _ask() {
         if (this.cookie === null || this.asking) return;
         const want = this.parking() ? null : this.want;
         if (want === this.asked) return;
         // standby only after a side was asked: nothing is sent at start, and nothing while BMW's camera screen has the unit
         if (!want && (this.asked === undefined || this.asked === null || this.parking())) { this.asked = null; return; }
-        const view = want ? VIEW[want] : (VIEW[this.asked] || 3);
-        const app = want ? 'DR_ACTIVE' : 'DR_STANDBY';
+        if (want === 'rear' && this.rearFail) return;
+        const rear = want === 'rear' || (!want && this.asked === 'rear') ? REAR[this.rearIdx] : null;
+        const view = rear ? rear.p : want ? VIEW[want] : (VIEW[this.asked] || 3);
+        const app = rear ? (want ? rear.app : rear.stby) : want ? 'DR_ACTIVE' : 'DR_STANDBY';
+        const mode = rear ? rear.mode : 'MODE_MOSAIK';
+        const num = rear ? (rear.num ? [want ? rear.num[0] : rear.num[1], rear.num[2]] : null) : [WIRE[app], WIRE.MODE_MOSAIK];
         const st = (a, m) => ({ cookie: this.cookie, desiredState: { application: a, mode: m, perspective: view } });
         this.asking = true;
-        this._call('changeState', st(app, 'MODE_MOSAIK'), st(WIRE[app], WIRE.MODE_MOSAIK)).then(() => {
+        this._call('changeState', st(app, mode), num ? st(num[0], num[1]) : null).then(() => {
             this.asking = false; this.asked = want; this.askErr = null; this.askedAt = Date.now();
-            this.log.info('camera: asked ' + app + ' / MODE_MOSAIK / ' + view);
+            this.log.info('camera: asked ' + app + ' / ' + mode + ' / ' + view);
             if (this.want !== want) this._ask();
         }, (e) => {
-            this.asking = false; this.askErr = errText(e);
+            this.asking = false;
+            if (want === 'rear') { this._rearNext('refused (' + errText(e) + ')'); return; }
+            this.askErr = errText(e);
             this.log.warn('camera: changeState ' + this.askErr);
         });
     }
@@ -153,6 +195,7 @@ class Camera {
         const v = this.stateRaw;
         if (!v || typeof v !== 'object') return false;
         const p = Number(v.perspective);
+        if (this.want === 'rear') return this._rearShown();
         return /^(DR_ACTIVE|51)$/.test(String(enumName(v.application))) && (p === 1 || p === 3 || p === 4);
     }
     /** 0.5.4: the cluster picture on while a side is wanted and the unit shows one of our views (off after MISMATCH_MS
@@ -173,13 +216,27 @@ class Camera {
     _confirmed() {
         const v = this.stateRaw;
         if (!v || typeof v !== 'object' || !this.asked) return false;
+        if (this.asked === 'rear') return this._rearShown();
         return /^(DR_ACTIVE|51)$/.test(String(enumName(v.application))) && Number(v.perspective) === VIEW[this.asked];
     }
     /** 0.5.2: a view not confirmed in CONFIRM_MS is asked again; ASK_TRIES of those and the claim is made afresh. */
     _confirm() {
         if (!this.want || !this.asked || this.asked !== this.want || this.asking || this.cookie === null || this.parking()) return;
-        if (!/READY/.test(String(this.ready))) return;                   // the unit asleep or busy (car off): nothing to judge
-        if (this._confirmed()) { this.askTries = 0; return; }
+        if (!/READY/.test(String(this.ready)) && this.asked !== 'rear') return;   // the unit asleep or busy (car off): nothing to judge
+        // (0.6.0: the rear request is judged anyway: a reversing-camera-only unit reports CAMERA_INACTIVE when idle)
+        if (this._confirmed()) {
+            this.askTries = 0;
+            if (this.asked === 'rear' && !/^ok/.test(this.rearRes[this.rearIdx] || '')) {
+                this.rearRes[this.rearIdx] = 'ok' + (this.stream ? ' · ' + this.stream : '');
+                this.log.info('camera: rear ' + REAR[this.rearIdx].name + ' confirmed by the unit');
+                try { if (this.rearFile) fs.writeFileSync(this.rearFile, String(this.rearIdx)); } catch (e) { /* not saved */ }
+            }
+            return;
+        }
+        if (this.asked === 'rear') {      // 0.6.0: not confirmed in time: the next request (no claim made afresh)
+            if (Date.now() - this.askedAt >= CONFIRM_MS * 2) this._rearNext('ignored (the unit shows ' + this.state + ')');
+            return;
+        }
         // 0.5.4: the unit back in its own standby (after a restart it ignores the earlier claim): claim afresh now
         const v = this.stateRaw;
         if (v && typeof v === 'object' && /^(DR_STANDBY|50)$/.test(String(enumName(v.application))) && Date.now() - this.askedAt > 400
@@ -307,6 +364,7 @@ class Camera {
         if (this.askErr) return { kind: 'error', text: 'Ask: ' + this.askErr };
         const t = this.tool ? this.tool.state : '?';
         if (this.parking()) return { kind: 'off', text: "BMW's camera screen has the cameras" };
+        if (this.want === 'rear' && this.rearFail) return { kind: 'error', text: 'Rear: the unit took none of the requests' };
         if (this.want) return { kind: t === 'showing' ? 'on' : 'wait', text: this.want + ': ' + t + (this.stream ? ' · ' + this.stream : '') };
         return { kind: 'on', text: 'Ready · ' + (this.ready || 'unit ?') };
     }
@@ -316,7 +374,7 @@ class Camera {
             'Camera tool: ' + (this.sockUp ? 'connected · ' + (this.tool ? this.tool.state + (this.tool.reason ? ' (' + this.tool.reason + ')' : '') : 'no status yet') : (this.sockErr || 'connecting')),
             'Camera unit: ' + (this.px ? 'connected' : this.pxErr || 'connecting') + ' · ' + (this.ready || '?'),
             'Attached: ' + (this.cookie !== null ? 'cookie ' + this.cookie : this.attachErr || (this.attaching ? 'attaching' : 'no')),
-            'Asked: ' + (this.asked ? this.asked + ' (view ' + VIEW[this.asked] + ')' : this.asked === null ? 'standby' : '-') + (this.askErr ? ' · ' + this.askErr : ''),
+            'Asked: ' + (this.asked ? this.asked + ' (' + (this.asked === 'rear' ? REAR[this.rearIdx].name : 'view ' + VIEW[this.asked]) + ')' : this.asked === null ? 'standby' : '-') + (this.askErr ? ' · ' + this.askErr : ''),
             'Unit now: ' + (this.state || '-') + (this.stream ? ' · ' + this.stream : ''),
         ];
     }
@@ -325,9 +383,10 @@ class Camera {
         if (this.timer) { clearInterval(this.timer); this.timer = null; }
         let p = Promise.resolve();
         if (this.cookie !== null && this.px && this.asked) {
-            const c = this.cookie, view = VIEW[this.asked] || 1;
+            const c = this.cookie, r = this.asked === 'rear' ? REAR[this.rearIdx] : null, view = r ? r.p : VIEW[this.asked] || 1;
             const st = (a, m) => ({ cookie: c, desiredState: { application: a, mode: m, perspective: view } });
-            p = this._call('changeState', st('DR_STANDBY', 'MODE_MOSAIK'), st(WIRE.DR_STANDBY, WIRE.MODE_MOSAIK)).catch(() => null);
+            p = (r ? this._call('changeState', st(r.stby, r.mode), r.num ? st(r.num[1], r.num[2]) : null)
+                : this._call('changeState', st('DR_STANDBY', 'MODE_MOSAIK'), st(WIRE.DR_STANDBY, WIRE.MODE_MOSAIK))).catch(() => null);
         }
         p = p.then(() => this.release()).catch(() => null).then(() => {
             if (this.sock) { try { this.sock.destroy(); } catch (e) { /* closing */ } this.sock = null; }
@@ -336,4 +395,4 @@ class Camera {
     }
 }
 
-module.exports = { Camera, VIEW };
+module.exports = { Camera, VIEW, REAR };

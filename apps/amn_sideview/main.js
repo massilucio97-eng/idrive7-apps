@@ -163,7 +163,7 @@ mgu.run({
             const holdMs = () => Number(settings.get('hold')) || 1500;
             const camOn = () => settings.get('camera') !== false;
             const cam = new Camera({ ctx: ctx, log: log, enabled: camOn, night: () => settings.get('night') === true,
-                cookieFile: path.join(ctx.dataDir || __dirname, 'camera-cookie') });
+                cookieFile: path.join(ctx.dataDir || __dirname, 'camera-cookie'), rearFile: path.join(ctx.dataDir || __dirname, 'rear-request') });
             cam.start();
             let lastSide = null;
             setInterval(guard('tick', () => {
@@ -179,7 +179,10 @@ mgu.run({
                 if (side !== lastSide) { log.info('side: ' + (side || 'none')); lastSide = side; }
                 // 0.3.1: no side signalled -> the front camera, if Settings say so (never during hazards)
                 const idle = !side && camOn() && settings.get('front') !== false && ready() && !hazards(now);
-                cam.set(side || (idle ? 'front' : null));
+                // 0.6.0: Settings "rear": either signal shows the rear camera (cars with the reversing camera alone)
+                const camSide = side === 'rear' || (side && settings.get('rear') === true) ? 'rear' : side;
+                cam.set(camSide || (idle ? 'front' : null));
+                if (side === 'rear') side = 'left';      // the test's fallback panel (no rear panel drawn)
                 const nt = !camOn() ? 'Camera off in Settings' : cam.view().kind === 'error' ? cam.view().text : 'Camera starting...';
                 if (nt !== camText) { camText = nt; panel.drawn = null; }
                 panel.show(side, !!side && cam.showing());
@@ -239,7 +242,7 @@ mgu.run({
             } catch (e) { log.warn('fonts: ' + e.message); }
             const btn = (cv, key, x, y, w, h, fn, r) => FS.button(cv, key, x, y, w, h, guard(key, fn), { r: r != null ? r : 16, slop: 4 });
             const DOT = { on: C.green, wait: C.amber, off: C.grey, error: C.red };
-            const testSide = (side) => { test = { side: side, until: Date.now() + 8000 }; say('Test: the ' + side + ' camera on the cluster for 8 s'); };
+            const testSide = (side) => { test = { side: side, until: Date.now() + (side === 'rear' ? 20000 : 8000) }; say('Test: the ' + side + ' camera on the cluster for ' + (side === 'rear' ? 20 : 8) + ' s'); };
             if (page === 'main') page = 'cameras';
 
             function icon(cv, kind, cx, cy, col) {
@@ -304,7 +307,8 @@ mgu.run({
             function drawCameras(cv, Ar, x0, now) {
                 const top = Ar.y + 76;
                 const side = ready() ? sideNow(now) : null, testOn = test && now < test.until;
-                const showing = testOn ? test.side : side || (camOn() && settings.get('front') !== false && ready() && !hazards(now) ? 'front' : null);
+                const rearMode = settings.get('rear') === true;
+                const showing = testOn ? test.side : (side && rearMode ? 'rear' : side) || (camOn() && settings.get('front') !== false && ready() && !hazards(now) ? 'front' : null);
                 cv.text('On the cluster', x0, top + 4, 26, C.text, B);
                 // the car card
                 const cw = 560, ch = Ar.bottom - top - 88, cx0 = x0, cy0 = top + 22;
@@ -321,23 +325,23 @@ mgu.run({
                 });
                 if (showing === 'front') { const ty = my - bh / 2 - 28; cv.line(mx - 22, ty + 14, mx, ty - 8, 6, C.text); cv.line(mx, ty - 8, mx + 22, ty + 14, 6, C.text); }
                 const label = !ready() ? 'Waiting for the turn signals' : hazards(now) ? 'Hazards: nothing shown' :
-                    showing ? (showing === 'front' ? 'Front camera' : showing === 'left' ? 'Left camera' : 'Right camera') + (testOn ? '  ·  test' : '') : 'Nothing on the cluster';
+                    showing ? (showing === 'front' ? 'Front camera' : showing === 'rear' ? 'Rear camera' : showing === 'left' ? 'Left camera' : 'Right camera') + (testOn ? '  ·  test' : '') : 'Nothing on the cluster';
                 cv.text(label, mx, cy0 + ch - 30, 22, showing ? C.text : C.dim, Object.assign({ align: 'center' }, B));
                 // right: the big state, and the tests
                 const rx = cx0 + cw + 48, rw = Ar.right - rx;
                 cv.text('Now showing', rx, cy0 + 40, 18, C.dim, B);
-                const big = !showing ? 'Off' : showing === 'front' ? 'Front' : showing === 'left' ? 'Left' : 'Right';
+                const big = !showing ? 'Off' : showing === 'front' ? 'Front' : showing === 'rear' ? 'Rear' : showing === 'left' ? 'Left' : 'Right';
                 cv.text(big, rx, cy0 + 120, 76, showing ? C.text : C.faint, B);
                 const night = settings.get('night') === true;
                 cv.text(night ? 'Night look: black and white, lit things bright' : 'Normal colours', rx, cy0 + 162, 19, night ? C.blue : C.dim, M);
-                const by = cy0 + 210, pw = Math.min(220, (rw - 16) / 2);
-                [['left', 'Test left'], ['right', 'Test right']].forEach((t, k) => {
+                const by = cy0 + 210, pw = Math.min(200, (rw - 32) / 3);
+                [['left', 'Test left'], ['right', 'Test right'], ['rear', 'Test rear']].forEach((t, k) => {
                     const bx = rx + k * (pw + 16);
                     cv.roundRect(bx, by, pw, 52, 26, k === 0 ? C.accent : C.pill);
                     cv.text(t[1], bx + pw / 2, by + 33, 20, C.text, Object.assign({ align: 'center' }, B));
                     btn(cv, 'test_' + t[0], bx, by, pw, 52, () => testSide(t[0]), 26);
                 });
-                cv.text(fit(cv, 'Left signal: left camera  ·  right: right  ·  none: front  ·  hazards: nothing', 18, rw, M), rx, by + 88, 18, C.dim, M);
+                cv.text(fit(cv, rearMode ? 'Either signal: rear camera  ·  none: front  ·  hazards: nothing' : 'Left signal: left camera  ·  right: right  ·  none: front  ·  hazards: nothing', 18, rw, M), rx, by + 88, 18, C.dim, M);
                 const pv = panel.view(), cvw = cam.view();
                 chips(cv, x0, Ar.bottom - 46, Ar.right, [
                     ['Signals', D.live() || T.ready() ? C.green : C.amber, D.live() ? 'From the car' : T.ready() ? 'Learned' : 'Waiting'],
@@ -355,12 +359,13 @@ mgu.run({
                 // camera steps
                 cv.roundRect(x0, top + 22, lw, ch, 24, C.card);
                 cv.text('Camera', x0 + 28, top + 64, 20, C.accent, B);
-                cam.lines().forEach((l, k) => {
+                const cl = cam.lines().concat(cam.rearLines()), rs = Math.min(52, Math.floor((ch - 100) / cl.length));
+                cl.forEach((l, k) => {
                     const p2 = l.indexOf(':'), key = p2 > 0 ? l.slice(0, p2) : l, val = p2 > 0 ? l.slice(p2 + 1).trim() : '';
-                    const y = top + 106 + k * 52;
+                    const y = top + 106 + k * rs;
                     cv.text(key, x0 + 28, y, 18, C.dim, M);
                     cv.text(fit(cv, val, 19, lw - 220, M), x0 + 200, y, 19, C.text, M);
-                    if (k < 4) cv.fillRect(x0 + 28, y + 20, lw - 56, 1, '#2c2c30');
+                    if (k < cl.length - 1) cv.fillRect(x0 + 28, y + Math.min(20, rs - 12), lw - 56, 1, '#2c2c30');
                 });
                 // turn signals (and teaching, for a car that does not report them)
                 const tx = x0 + lw + 24;
