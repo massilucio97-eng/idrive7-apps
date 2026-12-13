@@ -1,0 +1,138 @@
+{
+  "id": "mas_retrocamera",
+  "title": "Retrocamera",
+  "description": "Diagnosi della retrocamera: registra, dall'avvio dell'auto, cosa fa la centralina delle telecamere (stato, vista, immagine) a ogni retromarcia, e la rimette nello stato di riposo (OFF / RFK_REARVIEW / 0) col pulsante Ripristina. Solo la centralina delle telecamere, niente internet.",
+  "version": "0.1.0",
+  "vendor": "massilucio97-eng",
+  "mguAppStartType": "autostart",
+  "loggingId": "OAH2",
+  "internet": false,
+  "signals": {
+    "de.bmw.infotainment.video.cameraproxy.ICAM2Proxy": {
+      "_optional": "la centralina delle telecamere",
+      "_methods": [
+        "clientAttach",
+        "clientDetach",
+        "changeState"
+      ],
+      "currentState": "rs",
+      "cameraProxyState": "rs",
+      "streamInfo": "rs"
+    }
+  },
+  "settings": [],
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "list",
+      "title": "Retrocamera",
+      "items": [
+        [
+          "text",
+          "ST_1",
+          ""
+        ],
+        [
+          "text",
+          "ST_2",
+          ""
+        ],
+        [
+          "button",
+          "BTN_RESET",
+          "Ripristina la centralina telecamere"
+        ],
+        [
+          "text",
+          "RES",
+          ""
+        ],
+        [
+          "button",
+          "BTN_CLEAR",
+          "Cancella la cronologia"
+        ],
+        [
+          "text",
+          "EV_1",
+          ""
+        ],
+        [
+          "text",
+          "EV_2",
+          ""
+        ],
+        [
+          "text",
+          "EV_3",
+          ""
+        ],
+        [
+          "text",
+          "EV_4",
+          ""
+        ],
+        [
+          "text",
+          "EV_5",
+          ""
+        ],
+        [
+          "text",
+          "EV_6",
+          ""
+        ],
+        [
+          "text",
+          "EV_7",
+          ""
+        ],
+        [
+          "text",
+          "EV_8",
+          ""
+        ],
+        [
+          "text",
+          "EV_9",
+          ""
+        ],
+        [
+          "text",
+          "EV_10",
+          ""
+        ],
+        [
+          "text",
+          "EV_11",
+          ""
+        ],
+        [
+          "text",
+          "EV_12",
+          ""
+        ],
+        [
+          "text",
+          "EV_13",
+          ""
+        ],
+        [
+          "text",
+          "EV_14",
+          ""
+        ],
+        [
+          "text",
+          "EV_15",
+          ""
+        ],
+        [
+          "text",
+          "EV_16",
+          ""
+        ]
+      ]
+    }
+  ]
+}
