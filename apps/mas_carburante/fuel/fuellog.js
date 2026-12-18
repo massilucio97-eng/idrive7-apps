@@ -87,8 +87,16 @@ function setStation(state, price, where) {
  * (the gauge's own figure stays in gauge). Returns the refuel, or null when there is none.
  */
 function setPaid(state, eur, price) {
-    const r = state.refuels.length ? state.refuels[state.refuels.length - 1] : null;
-    if (!r || !(eur > 0)) return null;
+    let r = state.refuels.length ? state.refuels[state.refuels.length - 1] : null;
+    if (!(eur > 0)) return null;
+    // 0.14.2: no refuel seen (or the newest is over 3 days old: this one wasn't seen, e.g. the diary not written) and
+    // the price said: the refuel is added at the last reading, its litres from what it cost
+    if ((!r || (state.last && state.last.at - r.at > 3 * 86400000)) && price > 0 && state.last) {
+        const litres = round1(eur / price), lv = state.last.level;
+        r = { at: state.last.at, km: state.last.km, litres: litres, before: round1(Math.max(0, lv - litres)), after: lv, manual: true };
+        state.refuels.push(r);
+    }
+    if (!r) return null;
     if (price > 0) { r.price = price; if (!r.where) r.where = 'dal telefono'; }    // 0.13.1: the price said with it
     if (!r.gauge) r.gauge = r.litres;
     r.paid = Math.round(eur * 100) / 100;

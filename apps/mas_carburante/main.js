@@ -91,6 +91,67 @@ const tripText = (t) => num1(t.km) + ' km' + (t.litres !== null ? ' · ' + t.lit
 mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        // 0.14.2: the last log lines in memory too: on the car the data folder was full (Nov 29 - Dec 18, error -122,
+        // EDQUOT), the log file stopped there and the lines sent to the phone were three weeks old
+        const memLog = [];
+        ['info', 'warn', 'error'].forEach((lv) => {
+            const f = log[lv].bind(log);
+            log[lv] = (...a) => {
+                try { memLog.push(new Date().toISOString() + ' ' + lv.toUpperCase() + ' ' + a.map((x) => (x && x.stack) || (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); if (memLog.length > 400) memLog.shift(); } catch (e) { /* never in the way */ }
+                return f(...a);
+            };
+        });
+        /* 0.14.2: the data folder full (EDQUOT -122, ENOSPC): what takes the room, and our own files that can go */
+        const FULL = /-122|EDQUOT|ENOSPC|quota/i;
+        function sizes() {
+            const out = [];
+            const walk = (d, depth) => {
+                let n = 0;
+                try {
+                    fs.readdirSync(d).forEach((f) => {
+                        const p = path.join(d, f);
+                        try { const st = fs.lstatSync(p); if (st.isDirectory()) n += depth < 6 ? walk(p, depth + 1) : 0; else n += st.size; } catch (e) { /* gone */ }
+                    });
+                } catch (e) { /* not readable */ }
+                return n;
+            };
+            try {
+                fs.readdirSync(ctx.dataDir).forEach((f) => {
+                    const p = path.join(ctx.dataDir, f);
+                    try { const st = fs.lstatSync(p); out.push([f, st.isDirectory() ? walk(p, 0) : st.size]); } catch (e) { /* gone */ }
+                });
+            } catch (e) { out.push(['(cartella dati non leggibile: ' + e.message + ')', 0]); }
+            out.sort((a, b) => b[1] - a[1]);
+            const root = path.resolve(ctx.dataDir, '..');
+            return { files: out, data: out.reduce((a, x) => a + x[1], 0), app: walk(root, 0) };
+        }
+        let freedAt = 0;
+        function freeSpace(why) {
+            if (Date.now() - freedAt < 60000) return false;
+            freedAt = Date.now();
+            let freed = 0;
+            const drop = (f) => { try { const st = fs.statSync(f); fs.unlinkSync(f); freed += st.size; } catch (e) { /* none */ } };
+            try {
+                fs.readdirSync(ctx.dataDir).forEach((f) => {
+                    if (/\.tmp$|\.log\.1$|^dyn_/.test(f)) drop(path.join(ctx.dataDir, f));
+                });
+                // the log itself: its last 64 KB kept
+                const lf = path.join(ctx.dataDir, 'mas_carburante.log');
+                const st = fs.statSync(lf);
+                if (st.size > 65536) {
+                    const fd = fs.openSync(lf, 'r'), buf = Buffer.alloc(65536);
+                    fs.readSync(fd, buf, 0, 65536, st.size - 65536); fs.closeSync(fd);
+                    fs.truncateSync(lf, 0);
+                    freed += st.size;
+                    try { fs.writeFileSync(lf, buf); freed -= 65536; } catch (e) { /* kept empty */ }
+                }
+            } catch (e) { /* what could go went */ }
+            const z = sizes();
+            log.warn('data folder full (' + why + '): ' + Math.round(freed / 1024) + ' KB freed; data ' + Math.round(z.data / 1024) + ' KB, app ' + Math.round(z.app / 1024) + ' KB; ' +
+                z.files.slice(0, 8).map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', '));
+            return freed > 0;
+        }
+        freeSpace('start');
         // the drawn page's fonts: Inter (OFL, data/fonts, as IPTV), with the accents the Italian needs
         try {
             const src = pack.open(fs.existsSync(path.join(__dirname, 'fonts.pack')) || fs.existsSync(path.join(__dirname, 'fonts')) ? path.join(__dirname, 'fonts') : path.join(__dirname, 'data', 'fonts'));
@@ -103,8 +164,19 @@ mgu.run({
         let diary = LOG.empty(), carSignals = false, savedKm = null;
         try { diary = JSON.parse(fs.readFileSync(diaryFile, 'utf8')); if (!diary.refuels) diary = LOG.empty(); } catch (e) { diary = LOG.empty(); }
         const saveDiary = () => {
-            try { fs.writeFileSync(diaryFile + '.tmp', JSON.stringify(diary)); fs.renameSync(diaryFile + '.tmp', diaryFile); }
-            catch (e) { log.warn('diario.json not written: ' + e.message); }
+            const w = () => { fs.writeFileSync(diaryFile + '.tmp', JSON.stringify(diary)); fs.renameSync(diaryFile + '.tmp', diaryFile); };
+            try { w(); diary.saveErr = null; }
+            catch (e) {
+                if (FULL.test(e.message) && freeSpace('diario')) { try { w(); return; } catch (e2) { e = e2; } }
+                log.warn('diario.json not written: ' + e.message);
+                // 0.14.2: once a day the phone is told (the diary is kept only in memory until it can be written)
+                if (FULL.test(e.message) && Date.now() - (diary.fullToldAt || 0) > 24 * 3600000) {
+                    try {   // notifier is made further down: before it (TDZ) this throws and the phone is told at the next save
+                        notifier.alert('Carburante: memoria piena', 'La cartella dell\'app è piena: il diario non viene salvato. Manda "log" e lo sistemiamo.', ['warning'], 4);
+                        diary.fullToldAt = Date.now();
+                    } catch (e3) { /* later */ }
+                }
+            }
         };
 
         const histFile = path.join(ctx.dataDir || '.', 'storico.json');
@@ -750,7 +822,9 @@ mgu.run({
                 'viaggio in corso: ' + JSON.stringify(diary.trip || null),
                 'ultimo chiuso: ' + JSON.stringify(diary.lastClosed || null),
                 'ultimi viaggi: ' + JSON.stringify((diary.trips || []).slice(-4)),
-                'ultima lettura: ' + JSON.stringify(diary.last || null)]);
+                'ultima lettura: ' + JSON.stringify(diary.last || null),
+                '', '=== spazio ===', (() => { const z = sizes(); return 'dati ' + Math.round(z.data / 1024) + ' KB, app intera ' + Math.round(z.app / 1024) + ' KB: ' + z.files.map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', '); })(),
+                '', '=== log in memoria (questo avvio) ==='].concat(memLog.slice(-300)));
             ui.text('LOG_INFO_PHONE', 'Invio i log...');
             http.put('/' + phone.topic + '-avvisi', text, { title: 'Log di Carburante', message: 'Ultime righe del log dell\'app (resta scaricabile 3 ore): inoltralo per capire cosa non va.',
                 filename: 'carburante-log.txt', tags: 'page_facing_up' }).then((st) => {
