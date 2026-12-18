@@ -41,6 +41,11 @@ function client(dataDir) {
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
 /** { topic, from: 'carburante' | 'qui' } */
 function topic(dataDir, carburanteUid) {
+    // Carburante (0.14.6+) leaves its channel here for our other apps
+    try {
+        const j = JSON.parse(fs.readFileSync('/tmp/mas_ponte.json', 'utf8'));
+        if (j && /^[a-z0-9-]{20,64}$/.test(j.topic)) return { topic: j.topic, from: 'carburante' };
+    } catch (e) { /* Carburante not started yet, or older */ }
     if (carburanteUid) {
         try {
             const j = JSON.parse(fs.readFileSync('/var/opt/public/oap/oap_' + carburanteUid + '/data/ponte.json', 'utf8'));

@@ -286,6 +286,8 @@ mgu.run({
         };
         let lastTry = 0;
         // to the phone: notifications (ntfy app) and the summary for the Home screen widget
+        // 0.14.6: the channel for our other apps on this car (Gestione app's Esporta): their folders can't read ours
+        try { fs.writeFileSync('/tmp/mas_ponte.json', JSON.stringify({ topic: phone.topic }), { mode: 0o644 }); fs.chmodSync('/tmp/mas_ponte.json', 0o644); } catch (e) { log.warn('/tmp/mas_ponte.json: ' + e.message); }
         const notifier = NOTIFY.start(http, phone.topic, log, () => settings.get('notify') !== false);
         let lastRange = null, kmChangedAt = Date.now(), kmSeen = null;
 
