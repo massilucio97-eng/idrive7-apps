@@ -126,12 +126,16 @@ function parseSaved(text) {
     return t ? t[1] + '-' + t[2] : null;
 }
 
-/** 0.13.0: "pieno 50", "pieno 50,20 €", "benzina 50 euro": what the last refuel cost -> 50.2, or null */
+/**
+ * 0.13.0: "pieno 50", "pieno 50,20 €", "benzina 50 euro": what the last refuel cost -> { eur, price: null }, or null.
+ * 0.13.1: with the price too, "pieno 58,41 a 1,859" or "pieno 58,41 1.859" -> { eur: 58.41, price: 1.859 }.
+ */
 function parsePaid(text) {
-    const t = /^\s*(?:pieno|benzina|rifornimento|pagato)\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|eur|euro)?\s*$/i.exec(String(text || ''));
+    const t = /^\s*(?:pieno|benzina|rifornimento|pagato)\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|eur|euro)?(?:\s+(?:a\s+|@\s*)?(\d[.,]\d{1,3})\s*(?:€\/?l?|eur(?:o)?\/?l?)?)?\s*$/i.exec(String(text || ''));
     if (!t) return null;
-    const v = Number(t[1].replace(',', '.'));
-    return v > 0 && v < 500 ? v : null;
+    const v = Number(t[1].replace(',', '.')), pr = t[2] ? Number(t[2].replace(',', '.')) : null;
+    if (!(v > 0 && v < 500)) return null;
+    return { eur: v, price: pr && pr > 0.5 && pr < 5 ? pr : null };
 }
 
 function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved, onLog, onPaid) {
@@ -152,7 +156,7 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSave
             if (oc) { cmds.push({ cmd: oc, time: m.time * 1000 }); return; }
             if (/^\s*logs?\s*$/i.test(String(m.message || ''))) { if (onLog) { try { onLog(m.time * 1000); } catch (e) { log.warn('phone: log: ' + e.message); } } return; }
             const pd = parsePaid(m.message);
-            if (pd !== null) { if (onPaid) { try { onPaid(pd, m.time * 1000); } catch (e) { log.warn('phone: paid: ' + e.message); } } return; }
+            if (pd !== null) { if (onPaid) { try { onPaid(pd.eur, m.time * 1000, pd.price); } catch (e) { log.warn('phone: paid: ' + e.message); } } return; }
             const sv = parseSaved(m.message);
             if (sv) { if (onSaved) { try { onSaved(sv, m.time * 1000); } catch (e) { log.warn('phone: saved: ' + e.message); } } return; }
             const rp = parseReport(m.message);

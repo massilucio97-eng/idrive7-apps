@@ -153,10 +153,10 @@ mgu.run({
                 sendLogs();
             },
             // 0.13.0: "pieno 50" from the phone: what the last refuel cost; the litres follow from the price
-            (eur, at) => {
+            (eur, at, price) => {
                 if (at <= (diary.paidCmdAt || 0) || Date.now() - at > 3 * 24 * 3600 * 1000) return;
                 diary.paidCmdAt = at;
-                const r = LOG.setPaid(diary, eur);
+                const r = LOG.setPaid(diary, eur, price);
                 saveDiary();
                 if (!r) { notifier.alert('Rifornimento', 'Non trovo un rifornimento a cui assegnare ' + eur.toFixed(2).replace('.', ',') + ' €.', ['fuelpump'], 3); return; }
                 log.info('refuel at ' + r.km + ' km: paid ' + eur);
