@@ -4,6 +4,10 @@
  * Store's own record instead of Aref's homelab: /var/opt/mgu-deploy/state.json (mgu-deploy writes it 0644) holds
  * { apps: { <id>: { uid, version } } } for every app the Store installed; the title from TITLES, else the id.
  * BMW's own apps aren't in it: they stay "App BMW", locked. The Store itself and this app are locked too.
+ * 1.1.0: iDrive Monitor (JustAnotherPU/mgu-apps, MIT) merged in: CPU, free memory, the apps' memory against their cap
+ * (nodejs.slice cgroup) and swap at the top of the page, sampled every 10 s from the start of the head unit (the app
+ * starts with it); a short spell (CPU >= 90 % 30 s, free memory < 500 MB, the apps near their cap) is kept with its time
+ * and shown on the page (our kit has no BMW pop-up yet). At most one per 10 min, the next once all are back under.
  * apps.json in the data folder ({ "<uid>": { id, title, lock } }) still adds or overrides names, as Aref's.
  *
  * Aref's notes:
@@ -26,7 +30,52 @@ const FS = require('./kit/fullscreen');
 
 const W = 1600, H = 520;
 const IFACE = 'de.bmw.infotainment.telematic.oapcontroller.OAPController', INST = 'OAPControllerInst1';
-const REFRESH_MS = 3000, ARM_MS = 4000, GRACE_MS = 5000, ROWS = 6;
+const REFRESH_MS = 3000, ARM_MS = 4000, GRACE_MS = 5000, ROWS = 5;
+
+/* ---------- iDrive Monitor's readings (JustAnotherPU/mgu-apps jap_sysmon, MIT) ---------- */
+const CG = '/sys/fs/cgroup/memory/oap.slice/nodejs.slice/';
+const SAMPLE_MS = 10000, COOLDOWN_MS = 10 * 60000;
+const LIM = { cpu: 90, cpuN: 3, avail: 500, apps: 1300 }, CLR = { cpu: 80, avail: 600, apps: 1200 };
+const MBY = 1048576;
+const readNum = (f) => { try { return Number(fs.readFileSync(f, 'utf8').trim()); } catch (e) { return null; } };
+function readSys() {
+    const r = {};
+    try {
+        const c = fs.readFileSync('/proc/stat', 'utf8').split('\n')[0].trim().split(/\s+/).slice(1).map(Number);
+        r.idle = c[3] + (c[4] || 0); r.total = c.reduce((a, b) => a + b, 0);
+    } catch (e) { /* unreadable */ }
+    try {
+        const m = fs.readFileSync('/proc/meminfo', 'utf8'), kb = (k) => { const x = new RegExp('^' + k + ':\\s+(\\d+)', 'm').exec(m); return x ? Number(x[1]) : null; };
+        r.avail = kb('MemAvailable') / 1024;
+        r.swap = (kb('SwapTotal') - kb('SwapFree')) / 1024;
+    } catch (e) { /* unreadable */ }
+    const u = readNum(CG + 'memory.usage_in_bytes'), l = readNum(CG + 'memory.limit_in_bytes');
+    r.apps = u === null ? null : u / MBY; r.cap = l === null ? null : l / MBY;
+    r.fail = readNum(CG + 'memory.failcnt');
+    return r;
+}
+class Gate {
+    constructor() { this.prev = null; this.hot = 0; this.armed = true; this.lastAt = -Infinity; this.lastFail = null; this.last = {}; }
+    feed(r, now) {
+        let cpu = null;
+        if (this.prev && r.total > this.prev.total) cpu = 100 * (1 - (r.idle - this.prev.idle) / (r.total - this.prev.total));
+        if (r.total !== undefined) this.prev = { idle: r.idle, total: r.total };
+        const failUp = this.lastFail !== null && r.fail !== null && r.fail > this.lastFail;
+        if (r.fail !== null) this.lastFail = r.fail;
+        this.last = { cpu: cpu, avail: r.avail, apps: r.apps, cap: r.cap, swap: r.swap };
+        this.hot = cpu !== null && cpu >= LIM.cpu ? this.hot + 1 : 0;
+        const why = [];
+        if (this.hot >= LIM.cpuN) why.push('CPU ' + Math.round(cpu) + '%');
+        if (r.avail !== null && r.avail < LIM.avail) why.push('memoria libera ' + Math.round(r.avail) + ' MB');
+        if (r.apps !== null && r.apps >= LIM.apps) why.push('app ' + Math.round(r.apps) + ' di ' + Math.round(r.cap) + ' MB');
+        else if (failUp) why.push('app al limite di memoria');
+        const calm = (cpu === null || cpu < CLR.cpu) && (r.avail === null || r.avail > CLR.avail) && (r.apps === null || r.apps < CLR.apps) && !failUp;
+        if (calm) this.armed = true;
+        if (!why.length || !this.armed || now - this.lastAt < COOLDOWN_MS) return null;
+        this.armed = false; this.lastAt = now;
+        return why.join(', ');
+    }
+}
 
 mgu.run({
     async start(ctx) {
@@ -49,6 +98,25 @@ mgu.run({
             try { log.info(line); } catch (e) { /* */ }
         };
         note('start ' + (() => { try { return require('./kit/app-spec.json').version; } catch (e) { return 'dev'; } })());
+
+        /* ---------- 1.1.0: the head unit's load, every 10 s from the start (iDrive Monitor) ---------- */
+        const ALERTS = path.join(ctx.dataDir, 'avvisi.json');
+        let alerts = [];
+        try { alerts = JSON.parse(fs.readFileSync(ALERTS, 'utf8')) || []; } catch (e) { /* none yet */ }
+        const gate = new Gate();
+        const sample = guard('sample', () => {
+            const why = gate.feed(readSys(), Date.now());
+            if (!why) return;
+            alerts.push({ at: Date.now(), why: why });
+            alerts = alerts.slice(-10);
+            note('iDrive short: ' + why);
+            try { fs.writeFileSync(ALERTS, JSON.stringify(alerts)); } catch (e) { /* not kept */ }
+        });
+        sample();
+        setInterval(sample, SAMPLE_MS);
+        const view = new Gate();
+        let sys = {};
+        setInterval(guard('view', () => { if (ui.isVisible && ui.isVisible('MAIN')) { view.feed(readSys(), Date.now()); sys = view.last.cpu === null ? Object.assign({}, view.last, { cpu: gate.last.cpu }) : view.last; } }), 2000);
 
         /* ---------- the names (from the homelab) ---------- */
         let names = {}, namesAt = 0;
@@ -157,7 +225,22 @@ mgu.run({
             const sub = !ctl ? (ctlErr ? 'Gestore app: ' + ctlErr : 'Mi collego al gestore delle app…') : listErr ? 'L\'auto risponde: ' + listErr
                 : list.length + ' app, ' + mb(total) + ' in tutto';
             cv.text(sub, x0 + w0, y0 + 40, 24, C.dim, Object.assign({ align: 'right' }, M));
-            const rows = list.slice(page * ROWS, page * ROWS + ROWS), rh = 58, ry = y0 + 66, maxKB = Math.max(1, list.length ? list[0].memKB : 1);
+            // 1.1.0: the head unit's load (iDrive Monitor), four tiles
+            const s0 = sys.cpu !== undefined ? sys : gate.last, nn = (v) => (v === null || v === undefined || isNaN(v) ? '--' : String(Math.round(v)));
+            const tiles = [['CPU', nn(s0.cpu) + '%', s0.cpu / 100, s0.cpu >= LIM.cpu], ['Memoria libera', nn(s0.avail) + ' MB', null, s0.avail < LIM.avail],
+                ['Memoria app', nn(s0.apps) + ' / ' + nn(s0.cap) + ' MB', s0.apps / s0.cap, s0.apps >= LIM.apps], ['Swap', nn(s0.swap) + ' MB', null, false]];
+            const tw = (w0 - 3 * 12) / 4, ty = y0 + 60;
+            tiles.forEach((tl, i) => {
+                const tx = x0 + i * (tw + 12);
+                cv.roundRect(tx, ty, tw, 50, 14, C.tile);
+                cv.text(tl[0], tx + 16, ty + 32, 18, C.dim, M);
+                cv.text(tl[1], tx + tw - 16, ty + 33, 22, tl[3] ? C.amber : C.text, Object.assign({ align: 'right' }, B));
+                if (tl[2] !== null && !isNaN(tl[2])) {
+                    cv.roundRect(tx + 16, ty + 42, tw - 32, 4, 2, C.tile2);
+                    cv.roundRect(tx + 16, ty + 42, Math.max(4, (tw - 32) * Math.max(0, Math.min(1, tl[2]))), 4, 2, tl[3] ? C.amber : C.blue);
+                }
+            });
+            const rows = list.slice(page * ROWS, page * ROWS + ROWS), rh = 56, ry = y0 + 122, maxKB = Math.max(1, list.length ? list[0].memKB : 1);
             rows.forEach((a, i) => {
                 const y = ry + i * (rh + 8);
                 cv.roundRect(x0, y, w0, rh, 16, C.tile);
@@ -187,6 +270,10 @@ mgu.run({
                 cv.text('Pagina ' + (page + 1) + ' di ' + pages, x0 + 420, fy + 30, 20, C.dim, M);
             }
             if (toast && Date.now() < toast.until) cv.text(toast.text, x0 + w0, fy + 30, 22, toast.tone === 'ok' ? C.green : C.amber, Object.assign({ align: 'right' }, B));
+            else if (alerts.length && Date.now() - alerts[alerts.length - 1].at < 24 * 3600000) {
+                const al = alerts[alerts.length - 1], d = new Date(al.at), hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+                cv.text('iDrive sotto sforzo alle ' + hm + ': ' + al.why, x0 + w0, fy + 30, 20, C.amber, Object.assign({ align: 'right' }, M));
+            }
             else if (listAt) cv.text('Per riaprire un\'app, sceglila dal menu', x0 + w0, fy + 30, 20, C.faint, Object.assign({ align: 'right' }, M));
             await ui.image('MAIN_GFX', cv);
         }));

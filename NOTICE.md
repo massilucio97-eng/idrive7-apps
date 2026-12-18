@@ -68,3 +68,5 @@ Gestione app (`apps/mas_appmanager`):
 - **App Manager** by Aref (arefahmad/idrive7-apps, commit 829827b, **MIT**, `apps/mas_appmanager/LICENSE`): the app,
   in Italian, its app names from the Store's record (`/var/opt/mgu-deploy/state.json`) instead of Aref's own list.
   Fonts: Inter (OFL, `data/fonts/LICENSE-Inter.txt`).
+- **iDrive Monitor** by JustAnotherPU (JustAnotherPU/mgu-apps, **MIT**): its readings (CPU, memory, the apps' cgroup)
+  and its alert rule, merged into Gestione app 1.1.0.
