@@ -6,7 +6,8 @@
     "icon": "icon.png",
     "exclude": [
       "_template",
-      "wip"
+      "wip",
+      "mas_carburante"
     ],
     "mguHmi": [
       "ID7"
@@ -51,6 +52,19 @@
           "{id}"
         ],
         "output": "cockpit/dist/{id}@{version}.tgz"
+      }
+    },
+    {
+      "id": "mas_carburante",
+      "kind": "app",
+      "path": "apps/mas_carburante",
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": [
+          "--omit-sdk",
+          "{id}"
+        ],
+        "output": "dist/{id}@{version}.tgz"
       }
     }
   ]

@@ -608,7 +608,7 @@ def build_start_widget(spec, app_id, icon_src, out, pkg_out=None):
     return {'component': comp, 'layout': layout, 'stream': stream}
 
 
-def build(app_id, language='en'):
+def build(app_id, language='en', omit_sdk=False):
     spec = json.load(open(os.path.join(APPS, app_id, 'app.json'), encoding='utf-8'))
     spec = localize_spec(spec, language)
     spec.setdefault('id', app_id)
@@ -618,7 +618,8 @@ def build(app_id, language='en'):
     src = os.path.join(stage, 'source')
     os.makedirs(os.path.join(src, 'javascript', 'kit'))
     os.makedirs(os.path.join(src, 'config'))
-    os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
+    if not omit_sdk:
+        os.makedirs(os.path.join(src, 'node_modules', 'oap-sdk'))
 
     manifest = manifest_for(json.loads(json.dumps(spec)))
     missing = fit_to_unit(manifest, spec)
@@ -666,10 +667,16 @@ def build(app_id, language='en'):
                 print('  %s (committed)' % os.path.relpath(path, adir))
     # kit runtime
     kr = os.path.join(KIT, 'runtime')
+    # the Chinese font (420 KB) and locale tables only in Chinese builds: each app's folder on the car has a small
+    # quota, code included (Carburante filled it, Dec 18); a CJK character in another build falls back to 'label'
+    zh_only = ('cjk.json', 'OFL-NotoSansSC.txt', 'locales')
     for f in os.listdir(kr):
         p = os.path.join(kr, f)
+        if language != 'zh-CN' and f in zh_only:
+            continue
         if os.path.isdir(p):
-            shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f))
+            ign = shutil.ignore_patterns(*zh_only) if language != 'zh-CN' else None
+            shutil.copytree(p, os.path.join(src, 'javascript', 'kit', f), ignore=ign)
         else:
             shutil.copy(p, os.path.join(src, 'javascript', 'kit', f))
     if missing:
@@ -698,8 +705,9 @@ def build(app_id, language='en'):
     if language == 'zh-CN':
         locale['credit'] = zh_credit()['corner']
     json.dump(locale, open(os.path.join(src, 'javascript', 'kit', 'locale.json'), 'w', encoding='utf-8', newline='\n'), ensure_ascii=False)
-    shutil.copy(os.path.join(SDK, 'index.js'), os.path.join(src, 'node_modules', 'oap-sdk', 'index.js'))
-    shutil.copy(os.path.join(SDK, 'package.json'), os.path.join(src, 'node_modules', 'oap-sdk', 'package.json'))
+    if not omit_sdk:   # --omit-sdk: mgu-deploy links the head unit's own oap-sdk (as Cockpit+'s builds)
+        shutil.copy(os.path.join(SDK, 'index.js'), os.path.join(src, 'node_modules', 'oap-sdk', 'index.js'))
+        shutil.copy(os.path.join(SDK, 'package.json'), os.path.join(src, 'node_modules', 'oap-sdk', 'package.json'))
 
     # --- rhmiData: package format (inside source/) and installed format ---
     icon = spec['id'] + '_icon.png'
@@ -782,11 +790,12 @@ def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--language', choices=languages(), default='en')
+    parser.add_argument('--omit-sdk', action='store_true', help='Leave out node_modules/oap-sdk: the head unit links its own')
     parser.add_argument('apps', nargs='*')
     args = parser.parse_args()
     ids = args.apps or sorted(d for d in os.listdir(APPS) if os.path.exists(os.path.join(APPS, d, 'app.json')))
     for i in ids:
-        build(i, args.language)
+        build(i, args.language, omit_sdk=args.omit_sdk)
 
 
 if __name__ == '__main__':
