@@ -45,7 +45,7 @@ let remote = null;     // the encrypted remote logs (below), once made
 function fileLog(level, msg) {
     try {
         const st = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE) : null;
-        if (st && st.size > 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.1');
+        if (st && st.size > 256 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.1');
         fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + level + ' ' + msg + '\n');
     } catch (e) { /* data dir not writable (host preview) */ }
     // the crash-surviving ring (remotelog.js / ringlog.js): only with a drop installed and the switch on; batched

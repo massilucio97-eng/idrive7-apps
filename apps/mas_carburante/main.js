@@ -104,13 +104,13 @@ mgu.run({
         /* 0.14.2: the data folder full (EDQUOT -122, ENOSPC): what takes the room, and our own files that can go */
         const FULL = /-122|EDQUOT|ENOSPC|quota/i;
         function sizes() {
-            const out = [];
+            const out = [], big = [], root = path.resolve(ctx.dataDir, '..');
             const walk = (d, depth) => {
                 let n = 0;
                 try {
                     fs.readdirSync(d).forEach((f) => {
                         const p = path.join(d, f);
-                        try { const st = fs.lstatSync(p); if (st.isDirectory()) n += depth < 6 ? walk(p, depth + 1) : 0; else n += st.size; } catch (e) { /* gone */ }
+                        try { const st = fs.lstatSync(p); if (st.isDirectory()) n += 4096 + (depth < 6 ? walk(p, depth + 1) : 0); else { const b = st.blocks != null ? st.blocks * 512 : st.size; n += b; big.push([path.relative(root, p), b]); } } catch (e) { /* gone */ }
                     });
                 } catch (e) { /* not readable */ }
                 return n;
@@ -118,13 +118,31 @@ mgu.run({
             try {
                 fs.readdirSync(ctx.dataDir).forEach((f) => {
                     const p = path.join(ctx.dataDir, f);
-                    try { const st = fs.lstatSync(p); out.push([f, st.isDirectory() ? walk(p, 0) : st.size]); } catch (e) { /* gone */ }
+                    try { const st = fs.lstatSync(p); out.push([f, st.isDirectory() ? walk(p, 0) : (st.blocks != null ? st.blocks * 512 : st.size)]); } catch (e) { /* gone */ }
                 });
             } catch (e) { out.push(['(cartella dati non leggibile: ' + e.message + ')', 0]); }
             out.sort((a, b) => b[1] - a[1]);
-            const root = path.resolve(ctx.dataDir, '..');
-            return { files: out, data: out.reduce((a, x) => a + x[1], 0), app: walk(root, 0) };
+            big.length = 0;
+            const app = walk(root, 0);
+            big.sort((a, b) => b[1] - a[1]);
+            let df = '';
+            try { const v = fs.statfsSync(ctx.dataDir); df = 'disco libero ' + Math.round(v.bavail * v.bsize / 1048576) + ' MB'; } catch (e) { df = 'statfs: ' + e.message; }
+            try { const m = fs.readFileSync('/proc/mounts', 'utf8').split('\n').filter((l) => /\/var\/opt/.test(l)); df += '; mount: ' + m.join(' | '); } catch (e) { /* none */ }
+            try { df += '; uid ' + process.getuid() + ' gid ' + process.getgid(); } catch (e) { /* none */ }
+            return { files: out, data: out.reduce((a, x) => a + x[1], 0), app: app, big: big.slice(0, 15), df: df };
         }
+        // 0.14.3: the caches gzipped (zone + storico were 325 KB of JSON, ~40 KB gzipped): the app's whole folder, code
+        // included, has a small quota on the car and the data filled it
+        const zlib = require('zlib');
+        const readJ = (f) => {
+            try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(f + '.gz')).toString('utf8')); } catch (e) { /* not gzipped yet */ }
+            return JSON.parse(fs.readFileSync(f, 'utf8'));
+        };
+        const writeJ = (f, obj) => {
+            fs.writeFileSync(f + '.gz.tmp', zlib.gzipSync(JSON.stringify(obj), { level: 9 }));
+            fs.renameSync(f + '.gz.tmp', f + '.gz');
+            try { fs.unlinkSync(f); } catch (e) { /* none */ }
+        };
         let freedAt = 0;
         function freeSpace(why) {
             if (Date.now() - freedAt < 60000) return false;
@@ -134,6 +152,8 @@ mgu.run({
             try {
                 fs.readdirSync(ctx.dataDir).forEach((f) => {
                     if (/\.tmp$|\.log\.1$|^dyn_/.test(f)) drop(path.join(ctx.dataDir, f));
+                    // the old plain JSON once its gzipped copy is there
+                    if (/^(zone|storico)\.json$/.test(f) && fs.existsSync(path.join(ctx.dataDir, f + '.gz'))) drop(path.join(ctx.dataDir, f));
                 });
                 // the log itself: its last 64 KB kept
                 const lf = path.join(ctx.dataDir, 'mas_carburante.log');
@@ -146,11 +166,22 @@ mgu.run({
                     try { fs.writeFileSync(lf, buf); freed -= 65536; } catch (e) { /* kept empty */ }
                 }
             } catch (e) { /* what could go went */ }
+            // still nothing freed when the diary must be written: the stations' cache goes (the next refresh makes it again)
+            if (freed < 8192 && why !== 'start') { drop(path.join(ctx.dataDir, 'zone.json')); drop(path.join(ctx.dataDir, 'zone.json.gz')); }
             const z = sizes();
             log.warn('data folder full (' + why + '): ' + Math.round(freed / 1024) + ' KB freed; data ' + Math.round(z.data / 1024) + ' KB, app ' + Math.round(z.app / 1024) + ' KB; ' +
-                z.files.slice(0, 8).map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', '));
+                z.files.slice(0, 8).map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', ') + '; ' + z.df);
             return freed > 0;
         }
+        // 0.14.3: the plain caches turned into gzipped ones; the plain file goes first, so the room is there to write
+        const migrated = {};
+        ['zone.json', 'storico.json'].forEach((f) => {
+            const pf = path.join(ctx.dataDir, f);
+            if (!fs.existsSync(pf) || fs.existsSync(pf + '.gz')) return;
+            try { migrated[f] = JSON.parse(fs.readFileSync(pf, 'utf8')); } catch (e) { /* unreadable: it goes */ }
+            try { fs.unlinkSync(pf); } catch (e) { /* stays */ }
+            try { if (migrated[f]) writeJ(pf, migrated[f]); } catch (e) { log.warn(f + ' not gzipped: ' + e.message); }
+        });
         freeSpace('start');
         // the drawn page's fonts: Inter (OFL, data/fonts, as IPTV), with the accents the Italian needs
         try {
@@ -181,12 +212,12 @@ mgu.run({
 
         const histFile = path.join(ctx.dataDir || '.', 'storico.json');
         let hist = { days: {} }, trend = null;
-        try { hist = JSON.parse(fs.readFileSync(histFile, 'utf8')); if (!hist || !hist.days) hist = { days: {} }; } catch (e) { hist = { days: {} }; }
+        try { hist = migrated['storico.json'] || readJ(histFile); if (!hist || !hist.days) hist = { days: {} }; } catch (e) { hist = { days: {} }; }
         const saveHist = () => {
-            try { fs.writeFileSync(histFile + '.tmp', JSON.stringify(hist)); fs.renameSync(histFile + '.tmp', histFile); }
+            try { writeJ(histFile, hist); }
             catch (e) { log.warn('storico.json not written: ' + e.message); }
         };
-        try { zone = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); log.info('zone.json: ' + zone.comune + ', ' + Object.keys(zone.stations || {}).length + ' stations'); }
+        try { zone = migrated['zone.json'] || readJ(cacheFile); log.info('zone.json: ' + zone.comune + ', ' + Object.keys(zone.stations || {}).length + ' stations'); }
         catch (e) { zone = null; }
         if (zone && zone.pricesDate && !hist.days[zone.pricesDate]) { hist = TR.record(hist, zone.pricesDate, zone); saveHist(); }
 
@@ -567,7 +598,7 @@ mgu.run({
                 }
                 zone = { comune: p ? 'GPS' : c.zone, gps: !!p, fetchedAt: Date.now(), stationsDate: z.date, pricesDate: pr.date, centre: z.centre, stations: z.stations, prices: pr.prices };
                 if (pr.date) { hist = TR.record(hist, pr.date, zone); saveHist(); log.info('storico: ' + Object.keys(hist.days).join(', ')); }
-                try { fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(zone)); fs.renameSync(cacheFile + '.tmp', cacheFile); }
+                try { writeJ(cacheFile, zone); }
                 catch (e) { log.warn('zone.json not written: ' + e.message); }
                 log.info('refresh done in ' + Math.round((Date.now() - t0) / 1000) + ' s');
             } catch (e) {
@@ -823,7 +854,8 @@ mgu.run({
                 'ultimo chiuso: ' + JSON.stringify(diary.lastClosed || null),
                 'ultimi viaggi: ' + JSON.stringify((diary.trips || []).slice(-4)),
                 'ultima lettura: ' + JSON.stringify(diary.last || null),
-                '', '=== spazio ===', (() => { const z = sizes(); return 'dati ' + Math.round(z.data / 1024) + ' KB, app intera ' + Math.round(z.app / 1024) + ' KB: ' + z.files.map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', '); })(),
+                '', '=== spazio ===', (() => { const z = sizes(); return 'dati ' + Math.round(z.data / 1024) + ' KB, app intera ' + Math.round(z.app / 1024) + ' KB: ' + z.files.map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', ') +
+                    '\npiù grandi: ' + z.big.map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', ') + '\n' + z.df; })(),
                 '', '=== log in memoria (questo avvio) ==='].concat(memLog.slice(-300)));
             ui.text('LOG_INFO_PHONE', 'Invio i log...');
             http.put('/' + phone.topic + '-avvisi', text, { title: 'Log di Carburante', message: 'Ultime righe del log dell\'app (resta scaricabile 3 ore): inoltralo per capire cosa non va.',
