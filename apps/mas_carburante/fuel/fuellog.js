@@ -25,6 +25,9 @@
 
 const RISE_L = 4;          // a rise this large is a refuel (the gauge moves 1-2 l on slopes)
 const NEAR_KM = 5;         // ... read within this many km of the last reading
+// 0.13.0: after a refuel the gauge keeps rising for a while, a little at a time (car, Dec 17: 27 l put in, 18 l seen):
+// every rise over the refuel's level within SETTLE_KM of it is added to it (was: a rise of 1.5 l between two readings)
+const SETTLE_KM = 15, SETTLE_L = 0.5;
 const MAX_KEEP = 200;
 const MIN_KM = 20;         // a consumption over fewer km is not shown (the gauge's error)
 const GAP_MS = 10 * 60 * 1000;   // a pause this long ends a trip
@@ -49,8 +52,9 @@ function reading(state, km, level, now) {
     if (last && km >= last.km && km - last.km <= NEAR_KM) {
         const rise = level - last.level;
         const prev = state.refuels.length ? state.refuels[state.refuels.length - 1] : null;
-        if (prev && km - prev.km <= NEAR_KM && rise >= 1.5 && level > prev.after) {
-            prev.litres = round1(prev.litres + (level - prev.after));
+        if (prev && km - prev.km <= SETTLE_KM && level >= prev.after + SETTLE_L && rise > 0) {
+            prev.gauge = round1((prev.gauge || prev.litres) + (level - prev.after));
+            if (!prev.paid) prev.litres = prev.gauge;
             prev.after = level;
             what = 'more';
         } else if (rise >= RISE_L) {
@@ -74,7 +78,26 @@ function setStation(state, price, where) {
     const r = pending(state);
     if (!r) return false;
     r.price = price; r.where = where || null;
+    if (r.paid) { r.litres = round1(r.paid / price); fillAfter(r); }
     return true;
+}
+
+/**
+ * 0.13.0: what the newest refuel cost (EUR, from the phone: "pieno 50"): the litres follow from it and the price
+ * (the gauge's own figure stays in gauge). Returns the refuel, or null when there is none.
+ */
+function setPaid(state, eur) {
+    const r = state.refuels.length ? state.refuels[state.refuels.length - 1] : null;
+    if (!r || !(eur > 0)) return null;
+    if (!r.gauge) r.gauge = r.litres;
+    r.paid = Math.round(eur * 100) / 100;
+    if (r.price) { r.litres = round1(r.paid / r.price); fillAfter(r); }
+    return r;
+}
+/** the level after a paid refuel: at least what was there plus what went in (the gauge may not have caught up),
+ * at most a 50 l tank: the next leg's consumption starts from it */
+function fillAfter(r) {
+    if (typeof r.before === 'number') r.after = round1(Math.min(50, Math.max(r.after, r.before + r.litres)));
 }
 function skip(state) { const r = pending(state); if (r) r.skipped = true; return !!r; }
 function undo(state) { return state.refuels.pop() || null; }
@@ -183,4 +206,4 @@ function tripsMonth(state, now) {
     return { count: count, km: Math.round(km * 10) / 10, eur: Math.round(eur * 100) / 100 };
 }
 
-module.exports = { empty, valid, reading, pending, setStation, skip, undo, leg, summary, closeTrip, tripReading, tripsMonth, tripPreview, lastPrice, RISE_L, NEAR_KM, MIN_KM, GAP_MS };
+module.exports = { setPaid, empty, valid, reading, pending, setStation, skip, undo, leg, summary, closeTrip, tripReading, tripsMonth, tripPreview, lastPrice, RISE_L, NEAR_KM, MIN_KM, GAP_MS };

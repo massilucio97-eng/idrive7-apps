@@ -126,7 +126,15 @@ function parseSaved(text) {
     return t ? t[1] + '-' + t[2] : null;
 }
 
-function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved, onLog) {
+/** 0.13.0: "pieno 50", "pieno 50,20 €", "benzina 50 euro": what the last refuel cost -> 50.2, or null */
+function parsePaid(text) {
+    const t = /^\s*(?:pieno|benzina|rifornimento|pagato)\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:€|eur|euro)?\s*$/i.exec(String(text || ''));
+    if (!t) return null;
+    const v = Number(t[1].replace(',', '.'));
+    return v > 0 && v < 500 ? v : null;
+}
+
+function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSaved, onLog, onPaid) {
     const t = topicFile(dataDir);
     let pos = null, busy = false, error = null, lastLogged = 0, places = [], carplay = [], polledAt = 0;
     function poll() {
@@ -143,6 +151,8 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSave
             const oc = parseOfficina(m.message);
             if (oc) { cmds.push({ cmd: oc, time: m.time * 1000 }); return; }
             if (/^\s*logs?\s*$/i.test(String(m.message || ''))) { if (onLog) { try { onLog(m.time * 1000); } catch (e) { log.warn('phone: log: ' + e.message); } } return; }
+            const pd = parsePaid(m.message);
+            if (pd !== null) { if (onPaid) { try { onPaid(pd, m.time * 1000); } catch (e) { log.warn('phone: paid: ' + e.message); } } return; }
             const sv = parseSaved(m.message);
             if (sv) { if (onSaved) { try { onSaved(sv, m.time * 1000); } catch (e) { log.warn('phone: saved: ' + e.message); } } return; }
             const rp = parseReport(m.message);
@@ -189,4 +199,4 @@ function start(http, dataDir, log, enabled, onName, onOfficina, onReport, onSave
     };
 }
 
-module.exports = { start, parsePos, parseMsg, parseName, parseOfficina, parseReport, parseSaved, topicFile, FRESH_MS };
+module.exports = { start, parsePaid, parsePos, parseMsg, parseName, parseOfficina, parseReport, parseSaved, topicFile, FRESH_MS };

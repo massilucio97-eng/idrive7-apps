@@ -151,6 +151,17 @@ mgu.run({
                 diary.logCmdAt = at; saveDiary();
                 log.info('log asked from the phone');
                 sendLogs();
+            },
+            // 0.13.0: "pieno 50" from the phone: what the last refuel cost; the litres follow from the price
+            (eur, at) => {
+                if (at <= (diary.paidCmdAt || 0) || Date.now() - at > 3 * 24 * 3600 * 1000) return;
+                diary.paidCmdAt = at;
+                const r = LOG.setPaid(diary, eur);
+                saveDiary();
+                if (!r) { notifier.alert('Rifornimento', 'Non trovo un rifornimento a cui assegnare ' + eur.toFixed(2).replace('.', ',') + ' €.', ['fuelpump'], 3); return; }
+                log.info('refuel at ' + r.km + ' km: paid ' + eur);
+                notifier.alert('Rifornimento corretto', eur.toFixed(2).replace('.', ',') + ' €' + (r.price ? ' = ' + num1(r.litres) + ' l a ' + r.price.toFixed(3).replace('.', ',') + ' €/l' : ': i litri li calcolo quando scegli il distributore') + ' (l\'indicatore ne aveva visti ' + num1(r.gauge) + ').', ['fuelpump'], 3);
+                renderDiary(); render();
             });
         const pos = () => (settings.get('gps') !== false ? phone.position() : null);
         const near = (z, p) => z && z.gps && z.centre && M.km(z.centre.lat, z.centre.lon, p.lat, p.lon) < MOVE_KM;

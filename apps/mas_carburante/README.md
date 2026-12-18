@@ -99,6 +99,14 @@ and posts `salvato AAAA-MM` to the car's channel. Once the car has heard that wo
 the month before again every 6 hours until the phone says it saved it. `report` from the phone (or the diary's button)
 sends a month's report again at any time: `report`, `report novembre`, `report questo`, `report 2026-10`.
 
+## What a refuel cost (0.13.0)
+
+After a refuel the tank gauge keeps rising for a while, a little at a time: every rise over the refuel's level within
+15 km of it is now added to it (before, only a rise of 1.5 l between two readings, so 27 l put in showed as 18 l).
+`pieno 50` (or `pieno 50,20 €`, `benzina 50`) on the car's channel says what the last refuel cost: its litres become
+the amount over the price of the station picked (the gauge's own figure is kept), and the level after it at least what
+was there plus what went in. Read when the car is next online, if sent within 12 hours.
+
 ## The drawn main page (0.12.0)
 
 The main page is drawn (`fuel/dash.js`, full screen as IPTV) instead of BMW's list: your car on the left (range
