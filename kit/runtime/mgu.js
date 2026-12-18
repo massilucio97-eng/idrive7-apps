@@ -579,7 +579,8 @@ function wireSettings(ctx) {
     // else the HMI's settings screen. The HMI's screen shows the values chosen in either.
     settings.onChange(() => { if (!ctx.display.sheet) refresh(); });
     if (ui.comp('BTN_SETTINGS')) {
-        ui.onClick('BTN_SETTINGS', () => {
+        // ui.openSettings(): the same from a drawn page's own button (Carburante's grid has no HMI button bar)
+        ui.openSettings = () => {
             const d = ctx.display;
             if (d.sheet && d.sheet.settings) { d.closeSheet(); return null; }
             const sh = listSheet(settings, null, { version: SPEC.version });
@@ -587,7 +588,8 @@ function wireSettings(ctx) {
             sh.onClose = () => refresh();
             if (d.openSheet(sh)) return null;
             return refresh().then(() => ui.open('SETTINGS'));
-        });
+        };
+        ui.onClick('BTN_SETTINGS', () => ui.openSettings());
     }
     return refresh();
 }

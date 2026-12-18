@@ -513,7 +513,8 @@ mgu.run({
                     : Object.keys(hist.days).length < 2 ? 'Da domani ti dico se salgono o scendono' : 'Pochi distributori da confrontare',
                 meteo: w ? w.val + ' · ' + w.sub : http.online() ? 'in arrivo' : 'serve internet',
                 nav: wOn ? [{ key: 'officina', label: 'Officina', on: true }, { key: 'refresh', label: 'Aggiorna' }]
-                    : [{ key: 'diary', label: 'Diario' }, { key: 'phone', label: 'Telefono' }, { key: 'officina', label: 'Officina' }, { key: 'refresh', label: 'Aggiorna' }],
+                    : [{ key: 'diary', label: 'Diario' }, { key: 'phone', label: 'Telefono' }, { key: 'officina', label: 'Officina' }, { key: 'refresh', label: 'Aggiorna' },
+                        { key: 'stats', label: 'Statistiche' }, { key: 'settings', label: 'Impostazioni' }],
             };
         }
         // the page's taps and the controller's presses (the kit's focus ring runs over the same targets)
@@ -539,6 +540,9 @@ mgu.run({
                 else if (arg === 'phone') openPhone();
                 else if (arg === 'officina') { entry.msg = ''; renderWorkshop(); ui.open('OFFICINA'); }
                 else if (arg === 'refresh') refresh('button');
+                else if (arg === 'stats') { renderStats(); ui.open('STATS'); }
+                // 0.14.5: the drawn page had no way to the settings (the HMI's button bar is under it)
+                else if (arg === 'settings') { try { if (ui.openSettings) ui.openSettings(); else ui.open('SETTINGS'); } catch (e) { log.error('settings', e); } }
             }
             void vm;
         }
