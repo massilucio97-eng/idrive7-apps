@@ -62,3 +62,9 @@ Cockpit+ (`cockpit/`):
   "Arrivo" in the ETA (the changes are listed in `cockpit/sync_upstream.py`). The licences of what Cockpit+ bundles
   are in the app's `bundleNotices` (Noto fonts OFL-1.1, Ubuntu Font Licence, jpeg-js Apache-2.0, cluster-render client
   MPL-2.0).
+
+Gestione app (`apps/mas_appmanager`):
+
+- **App Manager** by Aref (arefahmad/idrive7-apps, commit 829827b, **MIT**, `apps/mas_appmanager/LICENSE`): the app,
+  in Italian, its app names from the Store's record (`/var/opt/mgu-deploy/state.json`) instead of Aref's own list.
+  Fonts: Inter (OFL, `data/fonts/LICENSE-Inter.txt`).

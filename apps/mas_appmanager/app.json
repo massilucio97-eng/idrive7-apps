@@ -1,0 +1,14 @@
+{
+  "id": "mas_appmanager",
+  "title": "Gestione app",
+  "version": "1.0.0",
+  "vendor": "massilucio97-eng",
+  "loggingId": "OAMM",
+  "description": "Le app aperte sull'iDrive, dalla più pesante: memoria e CPU di ognuna, e Chiudi per quelle dello Store (le app BMW, lo Store e questa restano bloccate). Si chiude tramite il gestore delle app di BMW, che lascia all'app qualche secondo per finire; per riaprirla basta sceglierla dal menu. Basata su App Manager di Aref (arefahmad/idrive7-apps, MIT).",
+  "repoCredit": false,
+  "signals": {},
+  "settings": [],
+  "screens": [
+    { "name": "MAIN", "kind": "canvas", "title": "Gestione app", "fullscreen": true, "settingsTab": false, "buttons": [["BTN_REFRESH", "Aggiorna"]] }
+  ]
+}
