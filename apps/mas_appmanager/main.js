@@ -203,6 +203,46 @@ mgu.run({
         }
         ui.onClick('BTN_REFRESH', guard('refresh', () => { refresh(); }));
 
+        /* ---------- 1.2.0: the export to the phone (every installed app: version, memory, CPU, disk) ---------- */
+        const NET = require('./net'), net = NET.client(ctx.dataDir);
+        let exporting = false;
+        async function exportApps() {
+            if (exporting) return;
+            if (!net.online()) { say('Esporta: auto offline', 'warn'); return; }
+            exporting = true; say('Preparo l\'elenco…', 'ok');
+            try {
+                await refresh();
+                let apps = {};
+                try { apps = (JSON.parse(fs.readFileSync(STATE, 'utf8')) || {}).apps || {}; } catch (e) { /* none */ }
+                const carb = apps.mas_carburante && apps.mas_carburante.uid;
+                const t = NET.topic(ctx.dataDir, carb);
+                const byUid = {};
+                list.forEach((a) => { if (a.uid) byUid[a.uid] = a; });
+                const rows = Object.keys(apps).map((id) => {
+                    const a = apps[id] || {}, run = byUid[a.uid], disk = a.uid ? NET.diskKB(a.uid) : null;
+                    return { id: id, title: pretty(id), version: a.version || '?', uid: a.uid, run: run, disk: disk };
+                }).sort((a, b) => ((b.run && b.run.memKB) || 0) - ((a.run && a.run.memKB) || 0));
+                const bmw = list.filter((a) => !a.id);
+                const s0 = sys.cpu !== undefined ? sys : gate.last, n0 = (v) => (v === null || v === undefined || isNaN(v) ? '--' : Math.round(v));
+                const d = new Date();
+                const lines = ['=== Gestione app · app installate · ' + d.toISOString() + ' ===', '',
+                    'iDrive ora: CPU ' + n0(s0.cpu) + '%, memoria libera ' + n0(s0.avail) + ' MB, memoria app ' + n0(s0.apps) + ' di ' + n0(s0.cap) + ' MB, swap ' + n0(s0.swap) + ' MB',
+                    'App dello Store installate: ' + rows.length + ', aperte ora: ' + rows.filter((r) => r.run).length, '',
+                    'App | id | versione | memoria ora | CPU | spazio su disco'];
+                rows.forEach((r) => lines.push([r.title, r.id, r.version, r.run ? mb(r.run.memKB) : 'chiusa', r.run ? r.run.cpu + '%' : '-',
+                    r.disk === null ? 'n/d' : (r.disk >= 1024 ? (r.disk / 1024).toFixed(1) + ' MB' : r.disk + ' KB')].join(' | ')));
+                if (bmw.length) { lines.push('', 'App BMW aperte:'); bmw.forEach((a) => lines.push(a.title + ' | ' + mb(a.memKB) + ' | ' + a.cpu + '%')); }
+                if (alerts.length) { lines.push('', 'iDrive sotto sforzo (ultimi):'); alerts.forEach((al) => lines.push(new Date(al.at).toISOString() + ' ' + al.why)); }
+                const st = await net.put('/' + t.topic + '-avvisi', lines.join('\n') + '\n', { title: 'App installate', message: 'Elenco delle app dell\'iDrive (resta scaricabile 3 ore): inoltralo per capire cosa alleggerire.',
+                    filename: 'app-installate.txt', tags: 'page_facing_up' });
+                note('export -> ' + st + ' (' + t.from + ')');
+                say(st === 200 ? 'Elenco inviato al telefono: ntfy, canale ' + (t.from === 'carburante' ? 'avvisi di Carburante' : t.topic + '-avvisi') : 'Non inviato: HTTP ' + st, st === 200 ? 'ok' : 'warn');
+                if (st === 200 && t.from !== 'carburante') toast.until = Date.now() + 30000;
+            } catch (e) { note('export failed: ' + e.message); say('Non inviato: ' + e.message, 'warn'); }
+            exporting = false;
+        }
+        ui.onClick('BTN_EXPORT', guard('export', () => { exportApps(); }));
+
         /* ---------- the screen ---------- */
         const fonts = require('./kit/fonts'), pack = require('./kit/pack');
         const F = { bold: 'bold', med: 'label' };
@@ -270,6 +310,11 @@ mgu.run({
                 });
                 cv.text('Pagina ' + (page + 1) + ' di ' + pages, x0 + 420, fy + 30, 20, C.dim, M);
             }
+            // 1.2.0: Esporta, the list to the phone
+            const ex = x0 + 600;
+            cv.roundRect(ex, fy, 220, 44, 22, exporting ? C.tile : C.tile2);
+            cv.text(exporting ? 'Invio…' : 'Esporta', ex + 110, fy + 30, 20, C.blue, Object.assign({ align: 'center' }, B));
+            FS.button(cv, 'export', ex, fy, 220, 44, () => exportApps(), { r: 22 });
             if (toast && Date.now() < toast.until) cv.text(toast.text, x0 + w0, fy + 30, 22, toast.tone === 'ok' ? C.green : C.amber, Object.assign({ align: 'right' }, B));
             else if (alerts.length && Date.now() - alerts[alerts.length - 1].at < 24 * 3600000) {
                 const al = alerts[alerts.length - 1], d = new Date(al.at), hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
