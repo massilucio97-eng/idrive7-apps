@@ -168,6 +168,7 @@ mgu.run({
             } catch (e) { /* what could go went */ }
             // still nothing freed when the diary must be written: the stations' cache goes (the next refresh makes it again)
             if (freed < 8192 && why !== 'start') { drop(path.join(ctx.dataDir, 'zone.json')); drop(path.join(ctx.dataDir, 'zone.json.gz')); }
+            if (why === 'start' && freed === 0) return false;   // nothing to say at a normal start
             const z = sizes();
             log.warn('data folder full (' + why + '): ' + Math.round(freed / 1024) + ' KB freed; data ' + Math.round(z.data / 1024) + ' KB, app ' + Math.round(z.app / 1024) + ' KB; ' +
                 z.files.slice(0, 8).map((x) => x[0] + ' ' + Math.round(x[1] / 1024) + ' KB').join(', ') + '; ' + z.df);
