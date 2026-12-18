@@ -35,7 +35,8 @@ const REFRESH_MS = 3000, ARM_MS = 4000, GRACE_MS = 5000, ROWS = 5;
 /* ---------- iDrive Monitor's readings (JustAnotherPU/mgu-apps jap_sysmon, MIT) ---------- */
 const CG = '/sys/fs/cgroup/memory/oap.slice/nodejs.slice/';
 const SAMPLE_MS = 10000, COOLDOWN_MS = 10 * 60000;
-const LIM = { cpu: 90, cpuN: 3, avail: 500, apps: 1300 }, CLR = { cpu: 80, avail: 600, apps: 1200 };
+// 1.1.1: the apps' limit as a share of their cap (cap 1000 MB on a 118i F40, Dec 18; iDrive Monitor had 1300 of 1500 MB)
+const LIM = { cpu: 90, cpuN: 3, avail: 500, apps: 0.92 }, CLR = { cpu: 80, avail: 600, apps: 0.85 };
 const MBY = 1048576;
 const readNum = (f) => { try { return Number(fs.readFileSync(f, 'utf8').trim()); } catch (e) { return null; } };
 function readSys() {
@@ -67,9 +68,9 @@ class Gate {
         const why = [];
         if (this.hot >= LIM.cpuN) why.push('CPU ' + Math.round(cpu) + '%');
         if (r.avail !== null && r.avail < LIM.avail) why.push('memoria libera ' + Math.round(r.avail) + ' MB');
-        if (r.apps !== null && r.apps >= LIM.apps) why.push('app ' + Math.round(r.apps) + ' di ' + Math.round(r.cap) + ' MB');
+        if (r.apps !== null && r.cap > 0 && r.apps >= LIM.apps * r.cap) why.push('app ' + Math.round(r.apps) + ' di ' + Math.round(r.cap) + ' MB');
         else if (failUp) why.push('app al limite di memoria');
-        const calm = (cpu === null || cpu < CLR.cpu) && (r.avail === null || r.avail > CLR.avail) && (r.apps === null || r.apps < CLR.apps) && !failUp;
+        const calm = (cpu === null || cpu < CLR.cpu) && (r.avail === null || r.avail > CLR.avail) && (r.apps === null || !(r.cap > 0) || r.apps < CLR.apps * r.cap) && !failUp;
         if (calm) this.armed = true;
         if (!why.length || !this.armed || now - this.lastAt < COOLDOWN_MS) return null;
         this.armed = false; this.lastAt = now;
@@ -228,7 +229,7 @@ mgu.run({
             // 1.1.0: the head unit's load (iDrive Monitor), four tiles
             const s0 = sys.cpu !== undefined ? sys : gate.last, nn = (v) => (v === null || v === undefined || isNaN(v) ? '--' : String(Math.round(v)));
             const tiles = [['CPU', nn(s0.cpu) + '%', s0.cpu / 100, s0.cpu >= LIM.cpu], ['Memoria libera', nn(s0.avail) + ' MB', null, s0.avail < LIM.avail],
-                ['Memoria app', nn(s0.apps) + ' / ' + nn(s0.cap) + ' MB', s0.apps / s0.cap, s0.apps >= LIM.apps], ['Swap', nn(s0.swap) + ' MB', null, false]];
+                ['Memoria app', nn(s0.apps) + ' / ' + nn(s0.cap) + ' MB', s0.apps / s0.cap, s0.cap > 0 && s0.apps >= LIM.apps * s0.cap], ['Swap', nn(s0.swap) + ' MB', null, false]];
             const tw = (w0 - 3 * 12) / 4, ty = y0 + 60;
             tiles.forEach((tl, i) => {
                 const tx = x0 + i * (tw + 12);
