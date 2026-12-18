@@ -66,6 +66,19 @@
         ],
         "output": "dist/{id}@{version}.tgz"
       }
+    },
+    {
+      "id": "mas_testi",
+      "kind": "app",
+      "path": "lyrics/apps/mas_testi",
+      "build": {
+        "python": "lyrics/kit/tools/build.py",
+        "args": [
+          "--omit-sdk",
+          "{id}"
+        ],
+        "output": "lyrics/dist/{id}@{version}.tgz"
+      }
     }
   ]
 }

@@ -1,0 +1,314 @@
+{
+  "id": "mas_testi",
+  "title": "Testi",
+  "description": "Il testo sincronizzato della canzone che sta suonando (Apple Music o Spotify con CarPlay, Bluetooth o USB), a tutto schermo come in Apple Music: la copertina sfocata dietro, le parole che si accendono mentre vengono cantate. Testi da LRCLIB, copertine dalla ricerca iTunes di Apple; i testi già scaricati restano in memoria e si vedono anche offline. Non parte da sola: occupa memoria solo quando la apri. Solo lettura verso l'auto; internet dallo Store. Basata su Car Lyrics di Aref (arefahmad/idrive7-apps, MIT).",
+  "version": "1.0.0",
+  "vendor": "massilucio97-eng",
+  "loggingId": "OAMT",
+  "internet": true,
+  "startWidget": {
+    "comment": "Home-screen widget (kit/runtime/homewidget.js): the big size is a 384 x 256 picture main.js draws, the small size two text lines.",
+    "name": "Testi",
+    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
+    "image": "BackgroundImage1",
+    "size": [
+      384,
+      256
+    ],
+    "safe": [
+      0.09,
+      0.1
+    ],
+    "cells": {
+      "ErrorInfo": [
+        false,
+        "Bool"
+      ],
+      "background": [
+        true,
+        "Bool"
+      ],
+      "Title": [
+        "",
+        "Text"
+      ],
+      "ProgressbarVisible": [
+        false,
+        "Bool"
+      ],
+      "Progress": [
+        0,
+        "Float"
+      ],
+      "TextRecordings": [
+        "",
+        "Text"
+      ],
+      "TextCam": [
+        "",
+        "Text"
+      ],
+      "TimeElapsed": [
+        "",
+        "Text"
+      ],
+      "TimeRemaining": [
+        "",
+        "Text"
+      ]
+    }
+  },
+  "signals": {
+    "de.bmw.infotainment.a4a.carplay.CarPlayManager": "*",
+    "de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer": "*",
+    "de.bmw.infotainment.hmi.hmimediastate.HmiMediaState": "*",
+    "de.bmw.infotainment.entertainment.dynamicmediaplayer.DynamicMediaPlayer": "*",
+    "org.genivi.am.commandinterface.CommandControl": {
+      "_optional": "BMW's volume bar shows over full screen",
+      "_instances": "1",
+      "_broadcasts": [
+        "volumeChanged"
+      ]
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Testi",
+      "fullscreen": true,
+      "buttons": [
+        [
+          "BTN_SYNC",
+          "La canzone è appena iniziata"
+        ],
+        [
+          "BTN_PROBE",
+          "Diagnosi"
+        ],
+        [
+          "BTN_PAGE",
+          "Pagina successiva"
+        ],
+        [
+          "BTN_MORE",
+          "Altro"
+        ],
+        [
+          "BTN_SAVE",
+          "Salva rapporto"
+        ],
+        [
+          "BTN_SETTINGS",
+          "Impostazioni"
+        ]
+      ],
+      "settingsTab": false
+    }
+  ],
+  "settings": [
+    {
+      "key": "arrangement",
+      "label": "Disposizione",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Testo a tutta larghezza, copertina piccola in alto"
+        ],
+        [
+          "side",
+          "Copertina grande, testo accanto"
+        ]
+      ]
+    },
+    {
+      "key": "style",
+      "label": "Aspetto",
+      "type": "choice",
+      "default": "glass",
+      "options": [
+        [
+          "glass",
+          "Vetro (Apple Music, iOS 26)"
+        ],
+        [
+          "classic",
+          "Classico"
+        ]
+      ]
+    },
+    {
+      "key": "bg_motion",
+      "label": "Sfondo in movimento",
+      "type": "choice",
+      "default": "still",
+      "options": [
+        [
+          "still",
+          "Fermo"
+        ],
+        [
+          "drift",
+          "Movimento leggero"
+        ],
+        [
+          "flow",
+          "Fluido (come Apple Music, usa più CPU)"
+        ]
+      ]
+    },
+    {
+      "key": "bg_speed",
+      "label": "Velocità dello sfondo",
+      "type": "choice",
+      "default": "normal",
+      "options": [
+        [
+          "slow",
+          "Lenta"
+        ],
+        [
+          "normal",
+          "Normale"
+        ],
+        [
+          "fast",
+          "Veloce"
+        ],
+        [
+          "faster",
+          "Molto veloce"
+        ]
+      ]
+    },
+    {
+      "key": "cover_size",
+      "label": "Dimensione copertina (disposizione con copertina grande)",
+      "type": "choice",
+      "default": "medium",
+      "options": [
+        [
+          "small",
+          "Piccola"
+        ],
+        [
+          "medium",
+          "Media"
+        ],
+        [
+          "large",
+          "Grande"
+        ]
+      ]
+    },
+    {
+      "key": "lyrics_size",
+      "label": "Dimensione del testo",
+      "type": "choice",
+      "default": "medium",
+      "options": [
+        [
+          "small",
+          "Piccolo"
+        ],
+        [
+          "medium",
+          "Medio"
+        ],
+        [
+          "large",
+          "Grande"
+        ],
+        [
+          "huge",
+          "Enorme"
+        ]
+      ]
+    },
+    {
+      "key": "controls_v2",
+      "label": "Mostra indietro, play/pausa e avanti (CarPlay li ignora)",
+      "type": "bool",
+      "default": false,
+      "short": "Pulsanti di riproduzione"
+    },
+    {
+      "key": "word_highlight",
+      "label": "Accendi le parole mentre vengono cantate",
+      "type": "bool",
+      "default": true,
+      "short": "Parole accese"
+    },
+    {
+      "key": "theme",
+      "label": "Colori",
+      "type": "choice",
+      "default": "m_tricolour",
+      "options": [
+        [
+          "m_red",
+          "Rosso M"
+        ],
+        [
+          "m_tricolour",
+          "Tricolore M"
+        ],
+        [
+          "ice",
+          "Bianco ghiaccio"
+        ],
+        [
+          "amber",
+          "Ambra notte"
+        ]
+      ]
+    },
+    {
+      "key": "offset",
+      "label": "Anticipo / ritardo del testo",
+      "type": "number",
+      "unit": "ms",
+      "default": 0,
+      "steps": [
+        -3000,
+        -2000,
+        -1500,
+        -1000,
+        -750,
+        -500,
+        -250,
+        0,
+        250,
+        500,
+        750,
+        1000,
+        1500,
+        2000,
+        3000
+      ]
+    },
+    {
+      "key": "probe_tab",
+      "label": "Mostra la scheda Diagnosi (cosa manda l'auto)",
+      "type": "bool",
+      "default": false,
+      "short": "Scheda Diagnosi"
+    },
+    {
+      "key": "hide_back_arrow",
+      "label": "Nascondi la linguetta < di BMW a sinistra",
+      "type": "bool",
+      "default": true,
+      "short": "Senza linguetta <"
+    },
+    {
+      "key": "hide_status_bar",
+      "label": "Tutto schermo: nascondi la barra in alto di BMW",
+      "type": "bool",
+      "default": true,
+      "short": "Senza barra in alto"
+    }
+  ]
+}
