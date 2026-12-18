@@ -742,7 +742,15 @@ mgu.run({
         ui.onClick('BTN_LOGS', () => sendLogs());
         function sendLogs() {
             if (!http.online()) { logMsg = 'Log non inviati: auto offline'; ui.text('LOG_INFO_PHONE', logMsg); return; }
-            const text = APPLOG.tail(ctx.dataDir, 'mas_carburante', 600, ['canale: ' + phone.topic.slice(0, 8) + '…', 'stato: ' + phone.status() + ' · ' + notifier.status()]);
+            const text = APPLOG.tail(ctx.dataDir, 'mas_carburante', 600, ['canale: ' + phone.topic.slice(0, 8) + '…', 'stato: ' + phone.status() + ' · ' + notifier.status(),
+                // 0.14.1: the diary as it stands (refuels, trips), for the cases the log lines don't explain
+                'versione: ' + ((ctx.spec && ctx.spec.version) || '?'),
+                'diario: ' + (diary.refuels || []).length + ' pieni, ' + (diary.trips || []).length + ' viaggi, giorni ' + Object.keys(diary.days || {}).length + ', paidCmdAt ' + (diary.paidCmdAt || '-'),
+                'ultimi pieni: ' + JSON.stringify((diary.refuels || []).slice(-3)),
+                'viaggio in corso: ' + JSON.stringify(diary.trip || null),
+                'ultimo chiuso: ' + JSON.stringify(diary.lastClosed || null),
+                'ultimi viaggi: ' + JSON.stringify((diary.trips || []).slice(-4)),
+                'ultima lettura: ' + JSON.stringify(diary.last || null)]);
             ui.text('LOG_INFO_PHONE', 'Invio i log...');
             http.put('/' + phone.topic + '-avvisi', text, { title: 'Log di Carburante', message: 'Ultime righe del log dell\'app (resta scaricabile 3 ore): inoltralo per capire cosa non va.',
                 filename: 'carburante-log.txt', tags: 'page_facing_up' }).then((st) => {
