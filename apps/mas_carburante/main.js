@@ -855,6 +855,10 @@ mgu.run({
             const text = APPLOG.tail(ctx.dataDir, 'mas_carburante', 600, ['canale: ' + phone.topic.slice(0, 8) + '…', 'stato: ' + phone.status() + ' · ' + notifier.status(),
                 // 0.14.1: the diary as it stands (refuels, trips), for the cases the log lines don't explain
                 'versione: ' + ((ctx.spec && ctx.spec.version) || '?'),
+                // 0.14.7: where the app's memory goes (Gestione app showed 59 MB): the JS heap, the buffers (pictures, fonts) and the rest
+                (() => { const m = process.memoryUsage(), M = (x) => Math.round((x || 0) / 1048576) + ' MB';
+                    return 'memoria: totale ' + M(m.rss) + ', heap JS ' + M(m.heapUsed) + ' di ' + M(m.heapTotal) + ', buffer ' + M(m.external) + (m.arrayBuffers != null ? ' (ArrayBuffer ' + M(m.arrayBuffers) + ')' : '') +
+                        ', stazioni in zona ' + (zone && zone.stations ? Object.keys(zone.stations).length : 0) + ', prezzi ' + (zone && zone.prices ? Object.keys(zone.prices).length : 0) + ', giorni storico ' + Object.keys(hist.days || {}).length; })(),
                 'diario: ' + (diary.refuels || []).length + ' pieni, ' + (diary.trips || []).length + ' viaggi, giorni ' + Object.keys(diary.days || {}).length + ', paidCmdAt ' + (diary.paidCmdAt || '-'),
                 'ultimi pieni: ' + JSON.stringify((diary.refuels || []).slice(-3)),
                 'viaggio in corso: ' + JSON.stringify(diary.trip || null),

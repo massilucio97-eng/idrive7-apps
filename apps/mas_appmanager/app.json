@@ -1,10 +1,10 @@
 {
   "id": "mas_appmanager",
   "title": "Gestione app",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "vendor": "massilucio97-eng",
   "loggingId": "OAMM",
-  "description": "Le app aperte sull'iDrive, dalla più pesante: memoria e CPU di ognuna, e Chiudi per quelle dello Store (le app BMW, lo Store e questa restano bloccate). Si chiude tramite il gestore delle app di BMW, che lascia all'app qualche secondo per finire; per riaprirla basta sceglierla dal menu. In alto CPU, memoria libera, memoria delle app e swap, controllati ogni 10 s dall'accensione: quando l'iDrive è sotto sforzo lo segna con l'ora. Esporta manda al telefono (ntfy) l'elenco di tutte le app installate con versione, memoria, CPU e spazio su disco. Basata su App Manager di Aref (arefahmad/idrive7-apps, MIT) e su iDrive Monitor di JustAnotherPU (MIT).",
+  "description": "Le app aperte sull'iDrive, dalla più pesante: memoria e CPU di ognuna, e Chiudi per quelle dello Store (le app BMW, lo Store e questa restano bloccate). Si chiude tramite il gestore delle app di BMW, che lascia all'app qualche secondo per finire; per riaprirla basta sceglierla dal menu. In alto CPU, memoria libera, memoria delle app e swap, controllati ogni 10 s mentre l'app è aperta (dalla 1.3.0 non parte più da sola, per non occupare 30 MB): quando l'iDrive è sotto sforzo lo segna con l'ora. Esporta manda al telefono (ntfy) l'elenco di tutte le app installate con versione, memoria, CPU e spazio su disco. Basata su App Manager di Aref (arefahmad/idrive7-apps, MIT) e su iDrive Monitor di JustAnotherPU (MIT).",
   "repoCredit": false,
   "signals": {},
   "settings": [],
@@ -27,6 +27,5 @@
       ]
     }
   ],
-  "mguAppStartType": "autostart",
   "internet": true
 }
