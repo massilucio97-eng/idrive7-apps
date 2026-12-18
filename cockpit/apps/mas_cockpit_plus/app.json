@@ -2,7 +2,7 @@
   "id": "mas_cockpit_plus",
   "title": "Cockpit+",
   "description": "Cockpit+ in italiano (fork di Hyperionism/idrive7-cockpit-plus): mappa CarPlay/Waze a tutto schermo sul quadro, schede di navigazione, velocità digitale e dati motore su quadro e HUD",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "autostart": true,
   "license": "GPL-3.0-only",
   "vendor": "idrive7-cockpit-plus",
@@ -12,7 +12,7 @@
     "redline_nav.js": "apps/redline/nav.js"
   },
   "bundleNotices": [
-    "Cockpit+ (mas_cockpit_plus, fork italiano di Hyperionism/idrive7-cockpit-plus 0.9.26) - GNU General Public License v3.0 (GPL-3.0, see LICENSE).",
+    "Cockpit+ (mas_cockpit_plus, fork italiano di Hyperionism/idrive7-cockpit-plus 0.9.29) - GNU General Public License v3.0 (GPL-3.0, see LICENSE).",
     "Built upon chyiz/idrive7-cluster-plus (GPL-3.0) with Cockpit+ 5AU lane guidance, iOS turn card, ETA pill, and adjustable layout.",
     "",
     "Bundled runtime dependencies retain their upstream licenses:",
@@ -30,8 +30,8 @@
     "ID7"
   ],
   "requires": {
-    "cluster-render": "2.9.9",
-    "waze-on-cluster": "2.9.7",
+    "cluster-render": "2.9.11",
+    "waze-on-cluster": "2.9.8",
     "cockpit-fullview": "1.1.0"
   },
   "signals": {
@@ -95,7 +95,8 @@
     },
     "de.bmw.infrastructure.VehicleCondition": {
       "_optional": "pause UDS polling when car is locked & asleep",
-      "VehicleCondition": "s"
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
     },
     "de.bmw.infotainment.navigation.guiding.Guidance": {
       "_optional": "read BMW navigation route state, turns, lanes, ETA & intersection state for Cluster + HUD navigation",
@@ -167,10 +168,27 @@
       "statusBordcomputerAverage": "rs",
       "statusBordcomputerTravelData": "rs",
       "statusBordcomputerElectricData": "rs",
+      "statusConsumptionAverageElectricVehicle": "rs",
       "statusKombiSelection": "rs",
       "statusDisplayElectricalPowerDistribution": "rs",
       "statusShowTimeDate": "rs",
       "timeDateUTC": "rs"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic3": {
+      "_optional": "Car Status trip computer selection (Since start / refuel / charge / individual) and trip averages",
+      "_instances": "1",
+      "bcDataAll": "rs"
+    },
+    "de.bmw.infotainment.resetlogic.ResetLogic": {
+      "_optional": "legacy Car Status trip computer selection fallback",
+      "_instances": "1",
+      "bcDataAll": "rs",
+      "averageConsumption": "rs"
+    },
+    "de.bmw.infotainment.ConsumptionHistory3": {
+      "_optional": "active ResetLogic period selection sync for curved Efficiency card",
+      "_instances": "1",
+      "resetOption": "rs"
     },
     "com.harman.infotainment.systeminfrastructure.autotime.autotime.AutoTime": {
       "_optional": "head-unit local clock and timezone offset for charging finish time",
@@ -178,9 +196,10 @@
       "current": "rs"
     },
     "de.bmw.infotainment.hmi.hmicontext.HMIContext": {
-      "_optional": "active CID HMI timezone enum fallback for charging finish time",
+      "_optional": "active CID HMI timezone and display language for auto i18n and charging finish time",
       "_instances": "HMI_CID",
-      "currentTimeZone": "rs"
+      "currentTimeZone": "rs",
+      "currentDisplayLanguage": "rs"
     },
     "de.bmw.infotainment.connectivity.telephony.ConnectivityAggregator": {
       "_optional": "detect active / incoming / dialing / held phone calls so cluster 0x203 yields to BMW native Call Card",
@@ -315,7 +334,10 @@
         "fuelEffUnit",
         "evEffUnit",
         "pressUnit",
-        "coldOilC"
+        "coldOilC",
+        "oilWarnC",
+        "coolantWarnC",
+        "gearboxWarnC"
       ]
     },
     {
@@ -389,6 +411,7 @@
         ],
         "widgetMedia",
         "mediaBackdrop",
+        "mediaShowAlbum",
         "widgetTrip",
         "widgetTpms",
         [
@@ -644,14 +667,20 @@
       "default": true
     },
     {
+      "key": "mediaShowAlbum",
+      "label": "Media card show album line",
+      "type": "bool",
+      "default": false
+    },
+    {
       "key": "widgetTrip",
-      "label": "Right widget: Trip & powertrain",
+      "label": "Right widget: Efficiency & trip",
       "type": "bool",
       "default": true
     },
     {
       "key": "widgetTpms",
-      "label": "Right widget: Tire pressure & alerts",
+      "label": "Right widget: Vehicle health & tires",
       "type": "bool",
       "default": true
     },
@@ -1171,6 +1200,54 @@
         75,
         80,
         85
+      ]
+    },
+    {
+      "key": "oilWarnC",
+      "label": "Oil red warning temp",
+      "type": "number",
+      "unit": "degC",
+      "default": 118,
+      "steps": [
+        105,
+        110,
+        115,
+        118,
+        120,
+        125,
+        130,
+        135
+      ]
+    },
+    {
+      "key": "coolantWarnC",
+      "label": "Coolant red warning temp",
+      "type": "number",
+      "unit": "degC",
+      "default": 108,
+      "steps": [
+        95,
+        100,
+        105,
+        108,
+        110,
+        115,
+        120
+      ]
+    },
+    {
+      "key": "gearboxWarnC",
+      "label": "Gearbox red warning temp",
+      "type": "number",
+      "unit": "degC",
+      "default": 105,
+      "steps": [
+        95,
+        100,
+        105,
+        110,
+        115,
+        120
       ]
     },
     {
