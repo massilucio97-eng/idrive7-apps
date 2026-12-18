@@ -158,7 +158,9 @@ function closeTrip(state) {
     if (!(km >= TRIP_MIN_KM)) return null;
     const sm = summary(state, t.lastAt);
     let litres = null, how = null;
-    if (sm.l100 !== null) { litres = km * sm.l100 / 100; how = 'consumo reale'; }
+    // 0.14.0: the fuel the engine unit said it burned during the trip (burn.js), when it was read for most of it
+    if (t.burned >= 0.05 && t.burnKm >= km * 0.6) { litres = t.burned; how = 'motore'; }
+    else if (sm.l100 !== null) { litres = km * sm.l100 / 100; how = 'consumo reale'; }
     else if (t.startLevel - t.lastLevel >= 1) { litres = t.startLevel - t.lastLevel; how = 'serbatoio'; }
     const price = lastPrice(state);
     const trip = { start: t.startAt, end: t.lastAt, km: km, litres: litres === null ? null : Math.round(litres * 100) / 100,
@@ -166,7 +168,76 @@ function closeTrip(state) {
     state.trips = state.trips || [];
     state.trips.push(trip);
     if (state.trips.length > MAX_TRIPS) state.trips.shift();
+    addDay(state, trip);
     return trip;
+}
+
+/**
+ * 0.14.0: fuel burned now, from the engine unit (burn.js): litres over the km driven meanwhile (km: the odometer's
+ * step, 0 at a standstill). Added to the running trip; nothing without one.
+ */
+function burn(state, litres, km) {
+    const t = state.trip;
+    if (!t || !(litres >= 0)) return;
+    t.burned = Math.round(((t.burned || 0) + litres) * 10000) / 10000;
+    t.burnKm = Math.round(((t.burnKm || 0) + (km > 0 ? km : 0)) * 1000) / 1000;
+}
+
+/* ---------------- 0.14.0: days, and the statistics on them ---------------- */
+const MAX_DAYS = 800;
+const dayKey = (ms) => { const d = new Date(ms); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); };
+/** A closed trip into its day (the day it started): km, litres (when known), eur (when known), trips. */
+function addDay(state, trip) {
+    state.days = state.days || {};
+    const k = dayKey(trip.start), d = state.days[k] || (state.days[k] = { km: 0, l: 0, eur: 0, n: 0 });
+    d.km = round1(d.km + trip.km); d.n++;
+    if (trip.litres !== null) d.l = Math.round((d.l + trip.litres) * 100) / 100;
+    if (trip.eur !== null) d.eur = Math.round((d.eur + trip.eur) * 100) / 100;
+    const keys = Object.keys(state.days);
+    if (keys.length > MAX_DAYS) keys.sort().slice(0, keys.length - MAX_DAYS).forEach((x) => { delete state.days[x]; });
+}
+/** Days from the trips kept, for a diary made before 0.14 (once: when state.days is missing). */
+function backfillDays(state) {
+    if (state.days) return false;
+    state.days = {};
+    (state.trips || []).forEach((t) => addDay(state, t));
+    return true;
+}
+/** The sum of the days from..to (ms, both included, by calendar day): { km, l, eur, n, days } */
+function sumDays(state, from, to) {
+    const a = dayKey(from), b = dayKey(to), r = { km: 0, l: 0, eur: 0, n: 0, days: 0 };
+    Object.keys(state.days || {}).forEach((k) => {
+        if (k < a || k > b) return;
+        const d = state.days[k];
+        r.km += d.km; r.l += d.l; r.eur += d.eur; r.n += d.n; r.days++;
+    });
+    r.km = round1(r.km); r.l = Math.round(r.l * 100) / 100; r.eur = Math.round(r.eur * 100) / 100;
+    return r;
+}
+/**
+ * The statistics (now: ms): today, week (from Monday), month, year, each { km, l, eur, n, l100 } with prev: the same
+ * stretch of the period before (last week to the same weekday, last month to the same day, last year to the same
+ * date); avgDay: this month's eur over its days so far; last7: the last 7 days, newest first [{ key, km, l, eur }].
+ */
+function stats(state, now) {
+    const DAY = 86400000, d = new Date(now), y = d.getFullYear(), m = d.getMonth(), dd = d.getDate();
+    const start = (yy, mm, day) => new Date(yy, mm, day).getTime();
+    const wd = (d.getDay() + 6) % 7;                        // 0 = Monday
+    const l100 = (r) => (r.km >= 20 && r.l > 0 ? Math.round(r.l / r.km * 1000) / 10 : null);
+    const pack = (r, p) => Object.assign(r, { l100: l100(r), prev: p || null });
+    const today = sumDays(state, now, now);
+    const wk0 = start(y, m, dd - wd), week = sumDays(state, wk0, now), weekP = sumDays(state, wk0 - 7 * DAY, now - 7 * DAY);
+    const mon = sumDays(state, start(y, m, 1), now);
+    const pmDays = new Date(y, m, 0).getDate();
+    const monP = sumDays(state, start(y, m - 1, 1), start(y, m - 1, Math.min(dd, pmDays)));
+    const year = sumDays(state, start(y, 0, 1), now), yearP = sumDays(state, start(y - 1, 0, 1), start(y - 1, m, dd));
+    const last7 = [];
+    for (let i = 0; i < 7; i++) {
+        const t = start(y, m, dd - i), k = dayKey(t), x = (state.days || {})[k];
+        last7.push({ key: k, at: t, km: x ? x.km : 0, l: x ? x.l : 0, eur: x ? x.eur : 0 });
+    }
+    return { today: pack(today), week: pack(week, weekP), month: pack(mon, monP), year: pack(year, yearP),
+        avgDay: Math.round(mon.eur / dd * 100) / 100, last7: last7 };
 }
 
 /** A reading for the trips: a pause longer than GAP_MS (or the odometer going back) ends the trip before it. */
@@ -207,4 +278,4 @@ function tripsMonth(state, now) {
     return { count: count, km: Math.round(km * 10) / 10, eur: Math.round(eur * 100) / 100 };
 }
 
-module.exports = { setPaid, empty, valid, reading, pending, setStation, skip, undo, leg, summary, closeTrip, tripReading, tripsMonth, tripPreview, lastPrice, RISE_L, NEAR_KM, MIN_KM, GAP_MS };
+module.exports = { burn, stats, backfillDays, sumDays, dayKey, setPaid, empty, valid, reading, pending, setStation, skip, undo, leg, summary, closeTrip, tripReading, tripsMonth, tripPreview, lastPrice, RISE_L, NEAR_KM, MIN_KM, GAP_MS };

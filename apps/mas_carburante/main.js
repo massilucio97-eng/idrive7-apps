@@ -52,6 +52,8 @@ const REPORT = require('./report');
 const APPLOG = require('./applog');
 const WORKSHOP = require('./workshop');
 const DASH = require('./dash');
+const BURN = require('./burn');
+const homewidget = require('./kit/homewidget');
 const FS = require('./kit/fullscreen');
 const G = require('./kit/gauges');
 const fonts = require('./kit/fonts');
@@ -77,6 +79,7 @@ const num1 = (x) => x.toFixed(1).replace('.', ',');
 const kmInt = (k) => String(Math.round(k)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const dateText = (ms) => { const d = new Date(ms); return ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2); };
 const KOMBI = 'de.bmw.infotainment.KombiIF';
+const CDS = 'de.bmw.infotainment.vehicle.CDS', CDS2 = 'de.bmw.infotainment.vehicle.CDS2';
 const CONDITIONS = { PARKEN_BN_NIO: 1, PARKEN_BN_IO: 2, STANDFUNKTIONEN_KUNDE_NICHT_IM_FZG: 3, WOHNEN: 5,
     PRUEFEN_ANALYSE_DIAGNOSE: 7, FAHRBEREITSCHAFT_HERSTELLEN: 8, FAHREN: 10, FAHRBEREITSCHAFT_BEENDEN: 12 };
 const conditionOf = (x) => { const n = typeof x === 'number' ? x : CONDITIONS[x]; return n >= 1 && n <= 12 ? n : undefined; };
@@ -665,6 +668,73 @@ mgu.run({
                 },
             }, log, { pollMs: 10000 }).then((sub) => { log.info('KombiIF: ' + (sub && sub.error ? sub.error : 'watching')); }, (e) => log.warn('KombiIF: ' + e.message));
         }
+
+        /* ---------- 0.14.0: the fuel the engine burns (burn.js, the engine unit read only), into the running trip ---------- */
+        const burn = new BURN.Burn({ signals: ctx.signals, log, k: diary.flowK });
+        burn.onK = (k) => { diary.flowK = k; };
+        if (ctx.signals && ctx.signals.watch && settings.get('burn') !== false) {
+            const watchIt = (iface, h, o) => Promise.resolve().then(() => ctx.signals.watch(iface, '1', h, log, o))
+                .then((sub) => log.info(iface + ': ' + (sub && sub.error ? sub.error : 'watching')), (e) => log.warn(iface + ': ' + (e && e.message || e)));
+            watchIt(CDS, { statusEngineStatus: (v) => burn.engine(v) }, { pollMs: 2000 });
+            watchIt(CDS2, { statusInjectionVolume: (v) => { if (v) burn.injection(v.injectionVolumeFuelEngine, Date.now()); } });
+            let burnKm = null, burnLogAt = 0;
+            setInterval(() => {
+                let l = null;
+                try { l = burn.tick(); } catch (e) { log.warn('fuel: ' + e.message); }
+                if (l === null) return;
+                const dk = burnKm !== null && kmSeen !== null && kmSeen >= burnKm ? kmSeen - burnKm : 0;
+                burnKm = kmSeen;
+                LOG.burn(diary, l, dk);
+                if (Date.now() - burnLogAt > 10 * 60 * 1000) { burnLogAt = Date.now(); log.info('fuel: ' + (burn.lph === null ? '-' : burn.lph.toFixed(2)) + ' l/h from ' + (burn.src || '-') + ', this trip ' + ((diary.trip && diary.trip.burned) || 0).toFixed(2) + ' l'); }
+            }, 1000);
+        }
+
+        /* ---------- 0.14.0: statistics (day, week, month, year) ---------- */
+        if (LOG.backfillDays(diary)) { saveDiary(); log.info('stats: days from ' + (diary.trips || []).length + ' trips'); }
+        const eurS = (x) => x.toFixed(2).replace('.', ',') + ' €';
+        const pct = (a, b) => (b > 0.5 ? (a >= b ? '+' : '−') + Math.round(Math.abs(a - b) / b * 100) + '%' : null);
+        const DAYS_IT = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+        function statLine(r) {
+            return eurS(r.eur) + ' · ' + num1(r.km) + ' km' + (r.l > 0 ? ' · ' + num1(r.l) + ' l' : '') + (r.l100 !== null ? ' · ' + num1(r.l100) + ' l/100 km' : '');
+        }
+        function cmpLine(r, what) {
+            if (!r.prev) return r.n + (r.n === 1 ? ' viaggio' : ' viaggi');
+            const p = pct(r.eur, r.prev.eur);
+            return r.n + (r.n === 1 ? ' viaggio' : ' viaggi') + ' · ' + what + ': ' + eurS(r.prev.eur) + (p ? ' (' + p + ')' : '');
+        }
+        const tw = (name, a, b) => ui.cells(name, 0, { Text1stRow: a, Text2ndRow: b });
+        function renderStats() {
+            const st = LOG.stats(diary, Date.now());
+            ui.text('ST_HEAD', 'Spese dai viaggi: litri dal motore o dal consumo, al prezzo dell\'ultimo pieno');
+            tw('ST_TODAY', 'Oggi: ' + statLine(st.today), cmpLine(st.today));
+            tw('ST_WEEK', 'Settimana: ' + statLine(st.week), cmpLine(st.week, 'stessi giorni della scorsa'));
+            tw('ST_MONTH', 'Mese: ' + statLine(st.month), cmpLine(st.month, 'stessi giorni del mese scorso') + ' · media ' + eurS(st.avgDay) + ' al giorno');
+            tw('ST_YEAR', 'Anno: ' + statLine(st.year), cmpLine(st.year, 'stesso periodo dell\'anno scorso'));
+            st.last7.forEach((d, i) => {
+                const dt = new Date(d.at), lab = i === 0 ? 'Oggi' : i === 1 ? 'Ieri' : DAYS_IT[dt.getDay()] + ' ' + dt.getDate() + '/' + (dt.getMonth() + 1);
+                tw('ST_D' + (i + 1), lab + ': ' + (d.km > 0 ? eurS(d.eur) : '—'), d.km > 0 ? num1(d.km) + ' km' + (d.l > 0 ? ' · ' + num1(d.l) + ' l' : '') : 'nessun viaggio');
+            });
+        }
+        ui.onClick('BTN_STATS', () => { renderStats(); ui.open('STATS'); });
+        setInterval(() => { if (ui.isVisible('STATS')) renderStats(); }, 15000);
+
+        /* ---------- 0.14.0: the home-screen widget (app.json startWidget) ---------- */
+        try {
+            homewidget.start(ctx, () => {
+                const st = LOG.stats(diary, Date.now()), tank = Number(settings.get('tank')) || 42;
+                const run = diary.trip && diary.trip.burned > 0 ? diary.trip.burned : 0, pr = LOG.lastPrice(diary);
+                const today = st.today.eur + (pr ? run * pr : 0);
+                return {
+                    label: 'Carburante',
+                    value: 'Oggi ' + eurS(today),
+                    sub: 'Settimana ' + eurS(st.week.eur) + ' · mese ' + eurS(st.month.eur),
+                    sub2: (lastRange ? 'Autonomia ' + lastRange + ' km' : '') + (lastLevel !== null ? (lastRange ? ' · ' : '') + num1(lastLevel) + ' l nel serbatoio' : ''),
+                    bar: lastLevel !== null ? lastLevel / tank : null,
+                    tone: lastRange && lastRange < (Number(settings.get('rangeAlert')) || 0) ? 'warn' : 'ok',
+                    small: ['Oggi ' + eurS(today) + ' · settimana ' + eurS(st.week.eur), lastRange ? 'Autonomia ' + lastRange + ' km' : ''],
+                };
+            }, { fps: 0.2 });
+        } catch (e) { log.warn('widget: ' + e.message); }
 
         ui.onClick('BTN_REFRESH', () => refresh('button'));
         // the app's log to the phone (app ntfy, channel -avvisi), as a text file

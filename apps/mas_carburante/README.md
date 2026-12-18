@@ -99,6 +99,23 @@ and posts `salvato AAAA-MM` to the car's channel. Once the car has heard that wo
 the month before again every 6 hours until the phone says it saved it. `report` from the phone (or the diary's button)
 sends a month's report again at any time: `report`, `report novembre`, `report questo`, `report 2026-10`.
 
+## Litres from the engine, statistics, home widget (0.14.0)
+
+**Each trip's litres from the engine unit** (`fuel/burn.js`): once a second while the engine runs, the engine unit
+(DME 0x12) is asked how much fuel it is burning (UDS `22 5656`, else OBD `01 5E`, else `22 4521`), as Redline's and
+Fuel Log's fuel.js do (cauliflowermossgrape/idrive7-apps, MIT). Only reading, through the kit's `ReadOnlyDiag`, which
+refuses any service but 22 / 01 / 09 before it reaches the transport. When the unit's figure is stale the car's
+injection signal (`CDS2.statusInjectionVolume`), with a factor learned against the unit, stands in; start-stop counts
+0. A trip read for at least 60% of its km takes these litres (`how: 'motore'`) instead of the average consumption.
+Settings: *Litri di ogni viaggio dalla centralina motore* (on).
+
+**Statistics** (Diario > Statistiche): today, the week from Monday, the month, the year (euro, km, litres, l/100 km),
+each against the same stretch of the period before, the month's average a day and the last 7 days. From the closed
+trips, kept per day in `diary.days` (800 days; filled from the trips kept when a diary from before 0.14 is opened).
+
+**Home-screen widget** (`startWidget`, kit/homewidget.js, Drive Recorder's layout): today's cost (with the trip under
+way), the week and month, range and tank, with the tank as a bar.
+
 ## What a refuel cost (0.13.0)
 
 After a refuel the tank gauge keeps rising for a while, a little at a time: every rise over the refuel's level within

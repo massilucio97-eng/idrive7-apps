@@ -2,7 +2,7 @@
   "id": "mas_carburante",
   "title": "Carburante",
   "description": "I distributori più economici vicino a te, dai prezzi ufficiali del MIMIT (open data, aggiornati ogni giorno alle 8), e il diario dei rifornimenti con il consumo reale: i rifornimenti li trova da sola dal livello del serbatoio e dal contachilometri, tu tocchi il distributore dove hai fatto benzina. Modalità officina: quando lasci l'auto a un meccanico nasconde i tuoi dati nelle nostre app dietro un PIN, registra il giro e te lo manda sul telefono. Solo lettura: non scrive nulla sull'auto. Internet dallo Store (mgu-uplink).",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "vendor": "mas",
   "loggingId": "MSF1",
   "mguHmi": [
@@ -27,6 +27,24 @@
     "de.bmw.infotainment.vehicle.Vehicle2": {
       "_optional": "the speed: no welcome while driving",
       "statusCarSpeed2": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "the engine unit read only (ReadOnlyDiag: service 22 / OBD 01): the fuel it burns, for each trip's litres",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "the engine running or not (start-stop): no fuel while it is off",
+      "statusEngineStatus": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS2": {
+      "_optional": "the fuel injection signal: the fuel while the engine unit is busy",
+      "statusInjectionVolume": "rs"
     }
   },
   "screens": [
@@ -82,6 +100,11 @@
           "text",
           "DIARY_4",
           ""
+        ],
+        [
+          "button",
+          "BTN_STATS",
+          "Statistiche: giorno, settimana, mese, anno"
         ],
         [
           "tworow",
@@ -142,6 +165,78 @@
           "button",
           "BTN_UNDO",
           "Cancella l'ultimo rifornimento"
+        ]
+      ]
+    },
+    {
+      "name": "STATS",
+      "kind": "list",
+      "title": "Statistiche",
+      "items": [
+        [
+          "text",
+          "ST_HEAD",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_TODAY",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_WEEK",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_MONTH",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_YEAR",
+          ""
+        ],
+        [
+          "text",
+          "ST_SEP",
+          "Ultimi 7 giorni"
+        ],
+        [
+          "tworow",
+          "ST_D1",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D2",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D3",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D4",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D5",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D6",
+          ""
+        ],
+        [
+          "tworow",
+          "ST_D7",
+          ""
         ]
       ]
     },
@@ -553,9 +648,48 @@
           "130 km/h"
         ]
       ]
+    },
+    {
+      "key": "burn",
+      "label": "Litri di ogni viaggio dalla centralina motore (solo lettura)",
+      "type": "bool",
+      "default": true
     }
   ],
   "needs": [
     "renderer"
-  ]
+  ],
+  "startWidget": {
+    "comment": "Home-screen widget, as Fuel Log's and Live Data's: BMW's Drive Recorder widget layout; the picture (today, week, month, range, tank) in BackgroundImage1 (384 x 256), the small widget gets text lines (kit/homewidget.js).",
+    "name": "Carburante",
+    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
+    "image": "BackgroundImage1",
+    "scale": 2,
+    "size": [
+      384,
+      256
+    ],
+    "safe": [
+      0.09,
+      0.14
+    ],
+    "cells": {
+      "ErrorInfo": [
+        false,
+        "Bool"
+      ],
+      "background": [
+        true,
+        "Bool"
+      ],
+      "ProgressbarVisible": [
+        false,
+        "Bool"
+      ],
+      "TextRecordings": [
+        "",
+        "Text"
+      ]
+    }
+  }
 }
