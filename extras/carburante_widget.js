@@ -159,6 +159,8 @@ async function build() {
     right.addSpacer();
   }
   label(right, lk.tip, 12, lk.c);
+  // how old the summary is: the car sends it only while it is on and online (hotspot)
+  label(right, "dall'auto " + ago(s.at), 9, (Date.now() - s.at) > 6 * 3600000 ? ORANGE : GREY);
   w.refreshAfterDate = new Date(Date.now() + 20 * 60 * 1000);
   return w;
 }
