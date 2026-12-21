@@ -626,6 +626,21 @@ mgu.run({
             notifier.alert('Prezzi in salita', trend.short + ' Autonomia ' + lastRange + ' km.' + (b ? ' Il più economico: ' + euro(b.price) + ' · ' + (b.brand || 'Pompa bianca') + ', ' + title(b.addr) + '.' : ''), ['chart_with_upwards_trend', 'fuelpump'], 3);
         }
 
+        /** 0.14.8: what the trips cost, for the iPhone's spending widget (carburante_spese.js): the totals with the same
+         *  stretch before, the last 14 days, 8 weeks (from Monday) and 6 months. Euro, 2 decimals. */
+        function spendSummary() {
+            try {
+                const now = Date.now(), st = LOG.stats(diary, now), d = new Date(now), y = d.getFullYear(), m = d.getMonth(), dd = d.getDate();
+                const at = (yy, mm, day) => new Date(yy, mm, day).getTime(), wd = (d.getDay() + 6) % 7;
+                const days = [], weeks = [], months = [];
+                for (let i = 13; i >= 0; i--) { const t = at(y, m, dd - i), x = (diary.days || {})[LOG.dayKey(t)]; days.push([LOG.dayKey(t), x ? Math.round(x.eur * 100) / 100 : 0]); }
+                for (let i = 7; i >= 0; i--) { const a0 = at(y, m, dd - wd - 7 * i), r = LOG.sumDays(diary, a0, Math.min(now, a0 + 6 * 86400000)); weeks.push([LOG.dayKey(a0), r.eur]); }
+                for (let i = 5; i >= 0; i--) { const a0 = at(y, m - i, 1), r = LOG.sumDays(diary, a0, Math.min(now, at(y, m - i + 1, 0))); months.push([LOG.dayKey(a0).slice(0, 7), r.eur]); }
+                const P = (r) => ({ eur: r.eur, km: r.km, prev: r.prev ? r.prev.eur : null });
+                return { today: P(st.today), week: P(st.week), month: P(st.month), year: P(st.year), avgDay: st.avgDay, days: days, weeks: weeks, months: months };
+            } catch (e) { log.warn('spend summary: ' + e.message); return null; }
+        }
+
         /** The summary for the widget (notify.js sends it only when it changed). */
         function publishState(list) {
             const sm = LOG.summary(diary, Date.now()), tm = LOG.tripsMonth(diary, Date.now()), lt = diary.lastClosed, b = list && list[0], c = choice();
@@ -639,6 +654,7 @@ mgu.run({
                 series: (() => { const sz = shown_(); return sz && sz.zone.centre ? TR.series(hist, sz.zone, Object.assign({}, c, { from: sz.from }), 14) : []; })(),
                 kml: sm.l100 ? Math.round(1000 / sm.l100) / 10 : null,
                 range: lastRange, odometer: diary.last ? diary.last.km : null, level: diary.last ? diary.last.level : null,
+                spend: spendSummary(),
             } });
         }
 
