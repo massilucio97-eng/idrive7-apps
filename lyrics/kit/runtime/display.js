@@ -38,7 +38,8 @@
  * while its screen shows, the app draws in the HMI's own image meanwhile (blocked).
  */
 const { Recorder, play } = require('./record');
-const { Canvas } = require('./canvas');
+const { Canvas, solidPng } = require('./canvas');
+const BG_LATER_MS = 1500;          // the plain background under the renderer's surface: made this long after its colour changed
 const { RenderClient } = require('./renderd');
 const G = require('./gauges');
 const { drawCredit } = require('./credits');
@@ -557,7 +558,7 @@ class Display {
         const hide = this.ownable() && !this.blocked && this._ownChrome();
         if (this.hmiBarHidden === hide) return;
         this.hmiBarHidden = hide;
-        (this.screen.buttons || []).forEach((b) => { if (this.ui.visible) this.ui.visible(b[0], !hide); });
+        (this.screen.buttons || []).forEach((b) => { if (this.ui.visible) this.ui.visible(b[0], !hide && !this.screen.buttonsHidden); });
     }
 
     layout() {
@@ -746,8 +747,17 @@ class Display {
             // the HMI's own image under the renderer's surface: a plain background, once
             const t = this.theme();
             if (this.bgShown !== t.bg) {
+                // (Dec 22, the car simulator's profile: Car Lyrics changes this colour with every song, and here a whole 3 MB
+                // picture was painted, compressed and written on the spot, mid-animation: the biggest part of each skip's
+                // hitch, and of the garbage after it. Now a moment later, the last colour only, off the main thread)
+                const first = !this.bgShown, w = r.w, h = r.h;
                 this.bgShown = t.bg;
-                return softImage(name, new Canvas(r.w, r.h).clear(t.bg));
+                clearTimeout(this.bgTimer);
+                this.bgTimer = setTimeout(() => {
+                    const c = this.bgShown;
+                    if (c) solidPng(w, h, c).then((png) => { if (this.bgShown === c && this.active()) return softImage(name, png); return null; }).catch((e) => this.log.warn('display: background ' + e));
+                }, first ? 0 : BG_LATER_MS);
+                if (this.bgTimer.unref) this.bgTimer.unref();
             }
             return Promise.resolve();
         }
@@ -766,10 +776,12 @@ class Display {
         // unchanged frame (parked car, steady values): nothing to send - but at least one a
         // second, the renderer hides an app that goes quiet for 3 s (hung app over the HMI)
         const now = Date.now();
-        if (!force && this.lastWords && now - this.lastSent < 1000 && this.lastWords.length === w.byteLength && Buffer.from(w.buffer, w.byteOffset, w.byteLength).equals(this.lastWords)) return;
+        const K = this.kept;
+        if (!force && this.lastWords && K && now - this.lastSent < 1000 && K.n === w.length &&
+            Buffer.from(w.buffer, w.byteOffset, w.byteLength).equals(Buffer.from(K.u.buffer, 0, K.n * 4))) return;
         this.lastSent = now;
         this.gpu.frame(out);
-        this.lastWords = Buffer.from(Buffer.from(w.buffer, w.byteOffset, w.byteLength));
+        this.lastWords = true;              // (what was sent last is what _keep holds; null: send the next one whatever it is)
         this._keep(name, out, softImage);
         this._stats();
     }
@@ -801,11 +813,16 @@ class Display {
 
     /** Remember the last frame: resent as keepalive, or drawn in software when the GPU goes. */
     _keep(name, r, softImage) {
-        const words = new Uint32Array(r.words());
-        this.last = {
-            name, softImage, w: r.w, h: r.h,
-            frame: { words: () => words, atlases: new Set(r.atlases), ramps: new Set(r.ramps), layersUsed: new Set(r.layersUsed || []), images: new Set(r.images || []) },
-        };
+        // into the same memory every time (Dec 22: a frame was copied four times on its way out, ~100 KB of garbage each, and
+        // the car's Node stopped 60-160 ms every few seconds to collect it)
+        const w = r.words();
+        let K = this.kept;
+        if (!K || K.u.length < w.length) K = this.kept = { u: new Uint32Array(Math.max(16384, w.length * 2)), n: 0, sets: K ? K.sets : [new Set(), new Set(), new Set(), new Set()] };
+        K.u.set(w); K.n = w.length;
+        [r.atlases, r.ramps, r.layersUsed, r.images].forEach((from, i) => { const to = K.sets[i]; to.clear(); if (from) from.forEach((x) => to.add(x)); });
+        const L = this.last || (this.last = { frame: { words: () => this.kept.u.subarray(0, this.kept.n) } });
+        L.name = name; L.softImage = softImage; L.w = r.w; L.h = r.h;
+        L.frame.atlases = K.sets[0]; L.frame.ramps = K.sets[1]; L.frame.layersUsed = K.sets[2]; L.frame.images = K.sets[3];
         if (!this.keepTimer) {
             this.keepTimer = setInterval(() => {
                 // apps that draw only on changes still send a frame every second (renderer watchdog)
@@ -1012,6 +1029,7 @@ class Display {
      * bar buttons still exist in the HMI under the surface, for focus and taps, but aren't drawn).
      */
     barH() {
+        if (this.screen && this.screen.buttonsHidden) return 0;
         if (this.screen && (this.screen.bar === false || this.screen.chrome === false)) return 0;
         // the kit's bar with nothing left on it (its buttons on the page, Settings a tab): no bar
         return this.ownable() && !this.buttons().length ? 0 : FULL.barH;
@@ -1048,7 +1066,8 @@ class Display {
         this._btnsOwn = own;
         const m = new Recorder(1, 1);
         let x = HMI.btn.x;
-        this._btns = (this.screen.buttons || []).filter((b) => !own || (PAGER.indexOf(b[0]) < 0 && b[0] !== 'BTN_SETTINGS' && !this.ownHidden.has(b[0]))).map((b) => {
+        // ("buttonsHidden": true in app.json: the buttons are there for the app to press, but never shown, in BMW's frame either)
+        this._btns = (this.screen.buttonsHidden ? [] : this.screen.buttons || []).filter((b) => !own || (PAGER.indexOf(b[0]) < 0 && b[0] !== 'BTN_SETTINGS' && !this.ownHidden.has(b[0]))).map((b) => {
             const label = this.labels[b[0]] != null ? this.labels[b[0]] : String(b[1] || b[0]);
             const w = Math.round(m.textWidth(label, HMI.btn.size, { font: 'label' }) * HMI.btn.k) + HMI.btn.pad;
             const r = { id: b[0], label, x, w };

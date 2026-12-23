@@ -282,6 +282,8 @@ class Lyrics {
             ['translation', 'romanization', 'translationLanguage', 'translatedFrom', 'wordTimes', 'wordEnds', 'lineShift', 'lineStarts'].forEach((k) => { if (rec[k] !== undefined && rec.syncedLyrics) keep[k] = rec[k]; });
             // a new file renamed over the old: it works even where the old one can't be written (a copy from the homelab)
             const f = require('path').join(this.dir, Lyrics.diskKey(track) + '.json'), tmp = f + '.' + process.pid + '.tmp';
+            // (Car Lyrics hands in its own-files list, OwnFiles: under a budget, retried on the disk quota; Dec 20)
+            if (this.own) { this.own.write(f, JSON.stringify(keep)); return; }
             require('fs').writeFileSync(tmp, JSON.stringify(keep));
             require('fs').renameSync(tmp, f);
         } catch (e) { this.log.warn('lyrics: not kept: ' + (e.code || e.message)); }

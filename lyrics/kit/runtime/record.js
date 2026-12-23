@@ -97,6 +97,12 @@ function dropImage(id) { imageById.delete(id); }
 let layerSeq = 0;
 const layerById = new Map();
 
+/** Is atlas rect gx, gy, gw a glyph as it was baked (software playback only)? */
+function wholeGlyph(fo, gx, gy, gw) {
+    if (!fo._whole) { fo._whole = new Set(); Object.keys(fo.glyphs).forEach((k) => { const g = fo.glyphs[k]; fo._whole.add(g[0] + ',' + g[1] + ',' + g[2]); }); }
+    return fo._whole.has(gx + ',' + gy + ',' + gw);
+}
+
 class Recorder {
     /**
      * w, h: logical size. opts.textScale: device pixels per logical pixel (text then uses the
@@ -336,6 +342,55 @@ class Recorder {
         }
         return w;
     }
+    /**
+     * Text with a light moving through it (Dec 22, Car Lyrics' word light): brightness `lit` behind the light, `base`
+     * ahead of it, a smooth gradient between. The gradient runs through the letters themselves: each one it touches is
+     * drawn in upright slices, each its own alpha (the renderer has no gradient fill for text and ignores clips on it),
+     * so nothing changes a letter at a time.
+     * o: { font, literal, edge: where the light is (px from the text's start; from its right end with rtl),
+     *      soft: the gradient's width (px, its middle at edge), base, lit: alphas, rtl, up(i, px): how far letter i,
+     *      whose middle is px from the start, is raised (px) }
+     */
+    textSweep(str, x, y, size, c, o) {
+        const s = arabic.visual(o.literal ? String(str) : t(str)), family = o.font || 'label', f = font(family, size * this.textScale, s);
+        if (!f) return 0;
+        const sc = size / f.size, F = Math.max(1, o.soft), e0 = o.edge - F / 2, w = o.rtl ? fonts.measure(f, s) * sc : 0;
+        const aid = atlasId(f, f.family || family), col = rgba(c), base = o.base, d = o.lit - o.base, u = this.u;
+        // how bright at px from the start: 1 behind the gradient, 0 ahead of it (smoothstep)
+        const at = (p) => { const k = 1 - (p - e0) / F; return k >= 1 ? 1 : k <= 0 ? 0 : k * k * (3 - 2 * k); };
+        const step = Math.max(2.5, size * 0.07);        // a slice: ~3.5 px of a 50 px line, a ~4 % step in brightness
+        let pen = 0, idx = 0, head = -1, lastA = -1, any = false;
+        const quad = (a, qx, qy, qw, qh, sx, sy, sw, sh) => {
+            const A = Math.max(0, Math.min(255, Math.round(a * 255 * col[3] / 255)));
+            this._grow(12);
+            if (A !== lastA || head < 0) {
+                head = this.n; lastA = A;
+                this.u[head] = OP.GLYPHS; this.u[head + 1] = aid; this.u[head + 2] = pack([col[0], col[1], col[2], A]); this.u[head + 3] = 0;
+                this.n += 4;
+            }
+            const i = this.n, fl = this.f;
+            fl[i] = qx; fl[i + 1] = qy; fl[i + 2] = qw; fl[i + 3] = qh; fl[i + 4] = sx; fl[i + 5] = sy; fl[i + 6] = sx + sw; fl[i + 7] = sy + sh;
+            this.u[head + 3]++; this.n += 8; any = true;
+        };
+        for (const ch of s) {
+            const g = f.glyphs[ch.codePointAt(0)] || f.glyphs[63];
+            if (!g) continue;
+            const adv = g[6] * sc, gw = g[2], gh = g[3];
+            if (gw && gh) {
+                const l = pen + g[4] * sc, wide = gw * sc, from = (p) => (o.rtl ? w - p : p);
+                const up = o.up ? o.up(idx, from(pen + adv / 2)) : 0, ty = y + g[5] * sc - up;
+                const a0 = at(from(l)), a1 = at(from(l + wide));
+                if (Math.abs(a0 - a1) < 0.02) quad(base + d * (a0 + a1) / 2, x + l, ty, wide, gh * sc, g[0], g[1], gw, gh);
+                else {
+                    const n = Math.max(2, Math.min(24, Math.ceil(wide / step)));
+                    for (let k = 0; k < n; k++) quad(base + d * at(from(l + wide * (k + 0.5) / n)), x + l + wide * k / n, ty, wide / n, gh * sc, g[0] + gw * k / n, g[1], gw / n, gh);
+                }
+            }
+            pen += adv; idx++;
+        }
+        if (any) this.atlases.add(aid);
+        return pen;
+    }
     textWidth(str, size, opts) {
         const s = arabic.visual(opts && opts.literal ? String(str) : t(str)), f = font((opts && opts.font) || 'label', size * this.textScale, s);
         return f ? fonts.measure(f, s) * (size / f.size) + ((opts && opts.spacing) || 0) * Math.max(0, s.length - 1) : 0;
@@ -428,6 +483,8 @@ function play(words, real, sc) {
             const fo = atlasById(u[i]), c = col(u[i + 1]), k = u[i + 2]; i += 3;
             if (fo) for (let g = 0; g < k; g++) {
                 const b = i + g * 8, gw = f[b + 6] - f[b + 4], gh = f[b + 7] - f[b + 5];
+                // (a slice of a glyph, textSweep's: not one of the atlas's whole ones)
+                if (cv._blitPart && !wholeGlyph(fo, f[b + 4], f[b + 5], gw)) { cv._blitPart(fo, f[b + 4], f[b + 5], f[b + 6], f[b + 7], S(f[b]), S(f[b + 1]), S(f[b + 2]), S(f[b + 3]), c); continue; }
                 cv._blit(fo, f[b + 4], f[b + 5], gw, gh, S(f[b]), S(f[b + 1]), S(f[b + 2]) / gw, c);
             }
             i += k * 8; break;

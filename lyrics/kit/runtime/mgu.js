@@ -79,12 +79,26 @@ const RUN_TAG = Date.now().toString(36);
 // drop drawn frames left by earlier runs
 try { fs.readdirSync(RHMI_RES).filter((f) => /^dyn_/.test(f)).forEach((f) => { try { fs.unlinkSync(path.join(RHMI_RES, f)); } catch (e) {} }); } catch (e) {}
 let remote = null;     // the encrypted remote logs (below), once made
+// Lines go to the file together every LOG_MS, in the background (Dec 22, the car simulator: each line was written on the
+// spot, and a busy disk held the app's one thread, mid-animation, for up to 1.5 s). Errors, and whatever waits when the
+// process ends, are written at once, so a crash still leaves its reason.
+const LOG_MS = 700;
+let logBuf = '', logBusy = false, logTimer = null, logSize = -1;
+const logRoll = () => { if (logSize > 1024 * 1024) { try { fs.renameSync(LOG_FILE, LOG_FILE + '.1'); } catch (e) { /* next time */ } logSize = 0; } };
+function logFlush() {
+    logTimer = null;
+    if (!logBuf || logBusy) return;
+    const s = logBuf; logBuf = ''; logBusy = true;
+    if (logSize < 0) { try { logSize = fs.statSync(LOG_FILE).size; } catch (e) { logSize = 0; } }
+    logRoll(); logSize += Buffer.byteLength(s);
+    fs.appendFile(LOG_FILE, s, () => { logBusy = false; if (logBuf && !logTimer) logTimer = setTimeout(logFlush, LOG_MS); });
+}
+function logNow() { const s = logBuf; logBuf = ''; if (s) { try { fs.appendFileSync(LOG_FILE, s); if (logSize >= 0) logSize += Buffer.byteLength(s); } catch (e) { /* data dir not writable (host preview) */ } } }
+process.on('exit', logNow);
 function fileLog(level, msg) {
-    try {
-        const st = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE) : null;
-        if (st && st.size > 1024 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.1');
-        fs.appendFileSync(LOG_FILE, new Date().toISOString() + ' ' + level + ' ' + msg + '\n');
-    } catch (e) { /* data dir not writable (host preview) */ }
+    logBuf += new Date().toISOString() + ' ' + level + ' ' + msg + '\n';
+    if (level === 'ERROR' || level === 'FATAL') logNow();
+    else if (!logTimer && !logBusy) logTimer = setTimeout(logFlush, LOG_MS);
     // the crash-surviving ring (remotelog.js / ringlog.js): only with a drop installed and the switch on; batched
     if (remote) { try { remote.ring(level, msg); } catch (e) { /* never in the way */ } }
 }
@@ -339,8 +353,7 @@ class Ui {
             const t0 = Date.now(), first = !st.shown;
             const png = Buffer.isBuffer(frame) ? frame : frame.png();
             const t1 = Date.now();
-            fs.writeFileSync(file + '.tmp', png);
-            fs.renameSync(file + '.tmp', file);
+            await new Promise((ok, no) => fs.writeFile(file + '.tmp', png, (e) => (e ? no(e) : fs.rename(file + '.tmp', file, (e2) => (e2 ? no(e2) : ok())))));
             if (first) log.info('image ' + name + ': png written ' + (Date.now() - t0) + ' ms');
             await rb.createResourceHandles([file]);
             const handle = rb.getResourceHandle(file);
@@ -761,19 +774,23 @@ async function runInner(impl) {
         /**
          * Run fn while screen `stateName` is visible: once per screen refresh (up to 60 fps)
          * when the GPU renderer shows it, else about `fps` times a second.
+         * fn may return { every: 2 }: the next frame a screen refresh later than usual (an even 30 a second). Counted from
+         * the renderer's own tick (its compositor's refresh), so frames keep their place on the screen's beat; a plain
+         * 33 ms timer drifts against it, and a frame is shown 17 or 50 ms after the last one now and then.
          */
         loop(stateName, fps, fn) {
-            let timer = null, on = false, running = false, frames = 0, spent = 0;
+            let timer = null, on = false, running = false, frames = 0, spent = 0, every = 1, held = false;
             const gpuOn = () => display.active(stateName);
             const tick = async () => {
-                timer = null;
+                timer = null; held = false;
                 if (!on || running) return;
                 // covered by an HMI pop-up (the reverse camera, a call): nothing is drawn. The GPU path is off then, so
                 // each frame was a software picture and a PNG for nobody, on a busy head unit (the stutter in reverse)
                 if (ui.hasFocus && !ui.hasFocus(stateName)) { timer = setTimeout(tick, 300); return; }
                 running = true;
                 const t0 = Date.now();
-                try { await fn(); } catch (e) { log.error('loop ' + stateName, e); }
+                let how; try { how = await fn(); } catch (e) { log.error('loop ' + stateName, e); }
+                every = how && how.every > 1 ? how.every : 1;
                 running = false;
                 const dt = Date.now() - t0;
                 frames++; spent += dt; lastFrameAt = Date.now();
@@ -793,25 +810,27 @@ async function runInner(impl) {
                     // the renderer sends a tick when it can take the next frame; if this frame was
                     // not sent (unchanged), look again shortly
                     // (a tick normally follows a sent frame; 250 ms is the safety net if none comes)
-                    timer = setTimeout(tick, display.gpu.waiting ? 250 : 16);
+                    timer = setTimeout(tick, display.gpu.waiting ? 250 : 16 * every);
                 } else timer = setTimeout(tick, Math.max(15, 1000 / fps - (dt || 0)));
             };
             display.onTick(() => {
                 // a tick from the renderer, or the renderer went away (then back to the timer)
-                if (!on || running) return;
+                if (!on || running || held) return;
                 if (timer !== null) { clearTimeout(timer); timer = null; }
-                if (gpuOn()) tick(); else schedule(0);
+                // (15 ms into the refresh left out: sent well before the one it is for, with room for a late timer)
+                if (gpuOn() && every > 1) { held = true; timer = setTimeout(tick, (every - 1) * 1000 / 60 - 2); }
+                else if (gpuOn()) tick(); else schedule(0);
             });
             const set = (v) => {
                 on = v;
                 if (on && timer === null && !running) timer = setTimeout(tick, 0);
-                if (!on && timer !== null) { clearTimeout(timer); timer = null; }
+                if (!on && timer !== null) { clearTimeout(timer); timer = null; held = false; }
             };
             ui.onVisible((name, v) => { if (name === stateName) set(v); });
             if (ui.isVisible(stateName)) set(true);
             return {
                 stop: () => set(false),
-                kick: () => { if (on && !running) { if (timer !== null) clearTimeout(timer); timer = setTimeout(tick, 0); } },
+                kick: () => { if (on && !running) { if (timer !== null) clearTimeout(timer); held = false; timer = setTimeout(tick, 0); } },
             };
         },
     };

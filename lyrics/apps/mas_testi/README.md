@@ -4,7 +4,7 @@ Il testo sincronizzato della canzone che sta suonando, a tutto schermo sul displ
 Spotify con CarPlay, Bluetooth o USB, senza account né app sul telefono.
 
 Basata su **Car Lyrics** di Aref ([arefahmad/idrive7-apps](https://github.com/arefahmad/idrive7-apps),
-`apps/aref_carlyrics` 0.25.19, MIT), che a sua volta usa `stage/lyrics.js` di nickgcode (MIT). Licenze in
+`apps/aref_carlyrics` 0.26.0, MIT), che a sua volta usa `stage/lyrics.js` di nickgcode (MIT). Licenze in
 `LICENSE` e `../../LICENSE`.
 
 Cosa cambia rispetto all'originale:

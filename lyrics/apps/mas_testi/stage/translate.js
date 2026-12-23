@@ -117,7 +117,8 @@ class Translator {
             const f = path.join(this.lyricsDir, this.diskKey(track) + '.json');
             const rec = JSON.parse(fs.readFileSync(f, 'utf8'));
             rec.translation = r.translation || {}; rec.romanization = r.romanization || {}; rec.translationLanguage = r.language || '';
-            fs.writeFileSync(f + '.tmp', JSON.stringify(rec)); fs.renameSync(f + '.tmp', f);   // (renamed over: works on a read-only copy too)
+            if (this.own) this.own.write(f, JSON.stringify(rec));     // (the own-files list: budget, quota retry; Dec 20)
+            else { fs.writeFileSync(f + '.tmp', JSON.stringify(rec)); fs.renameSync(f + '.tmp', f); }   // (renamed over: works on a read-only copy too)
         } catch (e) { this.log.warn('translate: not saved: ' + e.message); }
     }
 }

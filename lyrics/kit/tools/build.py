@@ -752,8 +752,8 @@ def build(app_id, language='en', omit_sdk=False):
                   open(os.path.join(src, 'javascript', mid, 'app-spec.json'), 'w', encoding='utf-8', newline='\n'), indent=1)
     # kit runtime
     kr = os.path.join(KIT, 'runtime')
-    # massilucio97-eng: the CJK and Arabic atlases (0.9 MB) and the zh-CN tables only where they are needed: each
-    # app's folder on the car has a small quota, code included; a missing atlas falls back to 'label'
+    # massilucio97-eng: the CJK and Arabic atlases and the zh-CN tables only where they are needed: each app's
+    # folder on the car has a small quota, code included; a missing atlas falls back to 'label'
     skip = () if language == 'zh-CN' else ('cjk.json', 'arabic.json', 'OFL-NotoSansSC.txt', 'locales')
     for f in os.listdir(kr):
         p = os.path.join(kr, f)

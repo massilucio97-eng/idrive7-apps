@@ -59,24 +59,30 @@ const NATIVE_IMAGE = 10;
 // mgu-render/1 video (IterioDev protocol 4): VIDEO u32 id + path (NUL padded), DROP_VIDEO u32 id
 const VIDEO_MSG = { VIDEO: 13, DROP: 14 };
 
-/** RGBA -> premultiplied RGBA (a copy; opaque pixels are unchanged). */
-function premultiply(px) {
-    const out = Buffer.from(px);
-    for (let i = 0; i < out.length; i += 4) {
-        const a = out[i + 3];
+/**
+ * out: RGBA pixels, made premultiplied in place (opaque pixels as they are). By 32-bit words: a cover's 230,000 pixels
+ * are nearly all opaque, and one look at each is all they need (Dec 22).
+ */
+function premultiply(out) {
+    const n = out.length >> 2, w = out.byteOffset & 3 ? null : new Uint32Array(out.buffer, out.byteOffset, n);
+    for (let p = 0; p < n; p++) {
+        if (w && w[p] >= 0xff000000) continue;
+        const i = p * 4, a = out[i + 3];
         if (a === 255) continue;
-        out[i] = (out[i] * a + 127) / 255 | 0; out[i + 1] = (out[i + 1] * a + 127) / 255 | 0; out[i + 2] = (out[i + 2] * a + 127) / 255 | 0;
+        if (a === 0) { if (w) w[p] = 0; else out[i] = out[i + 1] = out[i + 2] = 0; continue; }
+        // (x * a / 255 rounded, in whole numbers: a division each made JavaScript floats of them)
+        let v = out[i] * a + 128; out[i] = v + (v >> 8) >> 8; v = out[i + 1] * a + 128; out[i + 1] = v + (v >> 8) >> 8; v = out[i + 2] * a + 128; out[i + 2] = v + (v >> 8) >> 8;
     }
-    return out;
 }
 
 /**
- * A copy of recorded draw words with every op 18 (record.js: `id ver x y w h`) rewritten to
- * mgu-render/1's `x y w h r id` (r = 0). Op lengths as record.js play(); an op it does not know
- * stops the walk (the rest is left as it is, as the renderer stops there too).
+ * Recorded draw words with every op 18 (record.js: `id ver x y w h`) rewritten to mgu-render/1's
+ * `x y w h r id` (r = 0): in a copy, or in place (own: the words are the caller's to change). Op lengths
+ * as record.js play(); an op it does not know stops the walk (the rest is left as it is, as the renderer
+ * stops there too).
  */
-function nativeOps(src) {
-    const u = new Uint32Array(src), f = new Float32Array(u.buffer);
+function nativeOps(src, own) {
+    const u = own ? src : new Uint32Array(src), f = new Float32Array(u.buffer, u.byteOffset, u.length);
     const n = u.length;
     let i = 0;
     while (i < n) {
@@ -326,6 +332,10 @@ class RenderClient extends EventEmitter {
                 const text = p.toString();
                 this.log.warn('renderd error: ' + text);
                 if (/glyph atlas texture full|atlas \d+: too many/.test(text)) this._atlasRefused();
+                // a picture the renderer refused (mgu-render: "image 81: an app holds at most 64 pictures / 32 MB") isn't
+                // there: sent again the next time a frame draws it, not taken as sent for good (Dec 19: a blank cover)
+                const im = /image (\d+):/.exec(text);
+                if (im) this.sent.image.delete(Number(im[1]));
             }
         }
     }
@@ -437,18 +447,19 @@ class RenderClient extends EventEmitter {
         const im = rec.imageById.get(id);
         if (!im || !im.data) return;
         if (this.sent.image.get(id) === im.ver) return;
-        const head = Buffer.alloc(12);
-        head.writeUInt32LE(id, 0); head.writeUInt32LE(im.w, 4); head.writeUInt32LE(im.h, 8);
-        let px = Buffer.from(im.data.buffer, im.data.byteOffset, im.w * im.h * 4);
-        if (this.native) {
-            // native picture: message 10, sides 1..1024, premultiplied RGBA (PROTOCOL.md)
-            if (!(im.w >= 1 && im.h >= 1 && im.w <= 1024 && im.h <= 1024)) {
-                if (!this.imgWarned) { this.imgWarned = true; this.log.warn('renderd: image ' + id + ' over 1024 px is not sent on mgu-render/1'); }
-                return;
-            }
-            px = premultiply(px);
-            this._write(msg(NATIVE_IMAGE, Buffer.concat([head, px])));
-        } else this._write(msg(M.IMAGE, Buffer.concat([head, px])));
+        // native picture: message 10, sides 1..1024, premultiplied RGBA (PROTOCOL.md)
+        if (this.native && !(im.w >= 1 && im.h >= 1 && im.w <= 1024 && im.h <= 1024)) {
+            if (!this.imgWarned) { this.imgWarned = true; this.log.warn('renderd: image ' + id + ' over 1024 px is not sent on mgu-render/1'); }
+            return;
+        }
+        // the message made once, the pixels copied straight into it (Dec 22: three copies of each picture till now, 2.8 MB
+        // of garbage for a 480 px cover)
+        const len = im.w * im.h * 4, b = Buffer.allocUnsafeSlow(8 + 12 + len);
+        b.writeUInt32LE(this.native ? NATIVE_IMAGE : M.IMAGE, 0); b.writeUInt32LE(12 + len, 4);
+        b.writeUInt32LE(id, 8); b.writeUInt32LE(im.w, 12); b.writeUInt32LE(im.h, 16);
+        Buffer.from(im.data.buffer, im.data.byteOffset, len).copy(b, 20);
+        if (this.native) premultiply(b.slice(20));
+        this._write(b);
         this.sent.image.set(id, im.ver);
     }
     _ensureLayer(id) {
@@ -478,8 +489,13 @@ class RenderClient extends EventEmitter {
         }
         this._ensureRes(r);
         this.waiting = true;
-        const w = r.words();
-        return this._write(msg(M.FRAME, words(this.native && r.images && r.images.size ? nativeOps(w) : w)));
+        // the message made once, the words copied straight into it and changed there
+        const w = r.words(), b = Buffer.allocUnsafeSlow(8 + w.length * 4);
+        b.writeUInt32LE(M.FRAME, 0); b.writeUInt32LE(w.length * 4, 4);
+        const u = new Uint32Array(b.buffer, b.byteOffset + 8, w.length);
+        u.set(w);
+        if (this.native && r.images && r.images.size) nativeOps(u, true);
+        return this._write(b);
     }
 }
 

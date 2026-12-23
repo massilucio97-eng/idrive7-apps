@@ -1,8 +1,8 @@
 {
   "id": "mas_testi",
   "title": "Testi",
-  "description": "Il testo sincronizzato della canzone che sta suonando (Apple Music o Spotify con CarPlay, Bluetooth o USB), a tutto schermo come in Apple Music: la copertina sfocata dietro, le parole che si accendono mentre vengono cantate. Testi da LRCLIB, copertine dalla ricerca iTunes di Apple; i testi già scaricati restano in memoria e si vedono anche offline. Non parte da sola: occupa memoria solo quando la apri. Solo lettura verso l'auto; internet dallo Store. Basata su Car Lyrics di Aref (arefahmad/idrive7-apps, MIT).",
-  "version": "1.0.0",
+  "description": "Il testo sincronizzato della canzone che sta suonando (Apple Music o Spotify con CarPlay, Bluetooth o USB), a tutto schermo come in Apple Music: la copertina sfocata dietro, le parole che si accendono mentre vengono cantate. Testi da LRCLIB, copertine dalla ricerca iTunes di Apple; i testi già scaricati restano in memoria e si vedono anche offline. Non parte da sola: occupa memoria solo quando la apri. Solo lettura verso l'auto; internet dallo Store. Basata su Car Lyrics di Aref (arefahmad/idrive7-apps, MIT), versione 0.26.0.",
+  "version": "1.1.0",
   "vendor": "massilucio97-eng",
   "loggingId": "OAMT",
   "internet": true,
@@ -79,30 +79,11 @@
       "fullscreen": true,
       "buttons": [
         [
-          "BTN_SYNC",
-          "La canzone è appena iniziata"
-        ],
-        [
-          "BTN_PROBE",
-          "Diagnosi"
-        ],
-        [
-          "BTN_PAGE",
-          "Pagina successiva"
-        ],
-        [
-          "BTN_MORE",
-          "Altro"
-        ],
-        [
-          "BTN_SAVE",
-          "Salva rapporto"
-        ],
-        [
           "BTN_SETTINGS",
           "Impostazioni"
         ]
       ],
+      "buttonsHidden": true,
       "settingsTab": false
     }
   ],
@@ -204,6 +185,42 @@
       ]
     },
     {
+      "key": "motion_pace",
+      "label": "Fluidità del testo",
+      "type": "choice",
+      "default": "auto",
+      "options": [
+        [
+          "auto",
+          "Automatica (60 al secondo in movimento, se l'auto ce la fa)"
+        ],
+        [
+          "steady",
+          "Costante (30 al secondo, più leggera)"
+        ],
+        [
+          "fast",
+          "Veloce (60 al secondo)"
+        ]
+      ]
+    },
+    {
+      "key": "skip_anim",
+      "label": "Animazione al cambio di canzone",
+      "type": "choice",
+      "default": "flip",
+      "options": [
+        [
+          "flip",
+          "Giro (la copertina si gira)"
+        ],
+        [
+          "fade",
+          "Dissolvenza (più leggera per l'auto)"
+        ]
+      ]
+    },
+    {
       "key": "lyrics_size",
       "label": "Dimensione del testo",
       "type": "choice",
@@ -226,13 +243,6 @@
           "Enorme"
         ]
       ]
-    },
-    {
-      "key": "controls_v2",
-      "label": "Mostra indietro, play/pausa e avanti (CarPlay li ignora)",
-      "type": "bool",
-      "default": false,
-      "short": "Pulsanti di riproduzione"
     },
     {
       "key": "word_highlight",
@@ -288,13 +298,6 @@
         2000,
         3000
       ]
-    },
-    {
-      "key": "probe_tab",
-      "label": "Mostra la scheda Diagnosi (cosa manda l'auto)",
-      "type": "bool",
-      "default": false,
-      "short": "Scheda Diagnosi"
     },
     {
       "key": "hide_back_arrow",

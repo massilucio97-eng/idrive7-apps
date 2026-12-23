@@ -91,7 +91,8 @@ class Words {
             rec.wordTimes = r.wordTimes || {}; rec.wordEnds = r.wordEnds || {}; rec.lineStarts = r.lineStarts || {};
             if (typeof r.lineShift === 'number') rec.lineShift = r.lineShift;
             rec.wordTimesBy = 'homelab live';
-            fs.writeFileSync(f + '.tmp', JSON.stringify(rec)); fs.renameSync(f + '.tmp', f);
+            if (this.own) this.own.write(f, JSON.stringify(rec));     // (the own-files list: budget, quota retry; Dec 20)
+            else { fs.writeFileSync(f + '.tmp', JSON.stringify(rec)); fs.renameSync(f + '.tmp', f); }
         } catch (e) { this.log.warn('words: not saved: ' + (e.code || e.message)); }
     }
 }

@@ -73,7 +73,7 @@ Gestione app (`apps/mas_appmanager`):
 
 Testi (`lyrics/apps/mas_testi`):
 
-- **Car Lyrics** by Aref (arefahmad/idrive7-apps, commit 9ad7c75, version 0.25.19, **MIT**, `lyrics/LICENSE` and
+- **Car Lyrics** by Aref (arefahmad/idrive7-apps, commit da911b2, version 0.26.0, **MIT**, `lyrics/LICENSE` and
   `lyrics/apps/mas_testi/LICENSE`): the app and the kit it is built with (`lyrics/kit`), translated to Italian,
   without the HUD and translation settings, built without oap-sdk and the CJK / Arabic fonts.
 - `stage/lyrics.js` by nickgcode (MIT), as bundled by Car Lyrics.

@@ -37,10 +37,10 @@ const ART = require('./artwork');
 const http = require('./http');
 const TR = require('./translate');
 const WD = require('./words');
+const OF = require('./ownfiles');
 const HW = require('./kit/homewidget');
 const { HudLyrics } = require('./hudlyrics');
 
-const VERSION = '1.0.0';
 const HOMEPAGE = 'https://github.com/massilucio97-eng/idrive7-apps';
 const W = 1600, H = 520;
 const IFACES = [
@@ -54,25 +54,37 @@ const IFACES = [
 // pixel picture ids (record.setImage): two sets, so the last song's pictures stay while the new ones fade in over them
 // blobs: 4 ids from blob. The third and fourth sets (Dec 18) hold the next and the previous song's pictures, sent to the
 // renderer ahead of the skip
-const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }, { art: 81, bg: 82, bg2: 83, blob: 84 }, { art: 101, bg: 102, bg2: 103, blob: 104 }];
-const SETS = [0, 1, 2, 3];
+// 3 x 7 + 2 x 16 strips = 53 pictures, under mgu-render's 64. (The car never says the next song: no fourth set)
+const SLOTS = [{ art: 41, bg: 42, bg2: 43, blob: 44 }, { art: 61, bg: 62, bg2: 63, blob: 64 }, { art: 81, bg: 82, bg2: 83, blob: 84 }];
+const SETS = [0, 1, 2];
 const ids = (a) => (a && a.ids) || SLOTS[0];
-const ART_FADE_MS = 320;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
-const LYR_IN_MS = 320;            // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
+const ART_FADE_MS = 420;          // a new song's cover and background fade in over the last one's (650 felt slow next to BMW's widget, Dec 6)
+const LYR_IN_MS = ART_FADE_MS;    // (with ART_FADE_MS: a skip's new lyrics and cover finish fading in together)
+// a song change as one move (Dec 20, Aref: lyrics, cover and blurred background changed at different times): the last
+// lyrics fade out over SWAP_OUT_MS; then, once the cover and lyrics are both ready (at least REVEAL_MIN_MS in, as the
+// turning cover shows its new face; at most REVEAL_MAX_MS), the background and lyrics fade in together over ART_FADE_MS
+const SWAP_OUT_MS = 260, REVEAL_MIN_MS = 260, REVEAL_MAX_MS = 600;   // (1500 till Dec 22: with a slow cover the last song's name stayed on while the cluster already had the new one)
+const HOLD_DIM = 0.45;            // the one frame drawn at a skip, before the hold: the last song's lyrics at this (Dec 21: the skip shows at once)
 // a skip: the last song stays on screen as it was until the new cover is ready, up to this long, then the title, lyrics,
 // cover and background change together (Dec 8, Aref: the new title and lyrics came with the last song's cover, the new
 // cover a second or two later). Under about a second nothing should show a wait (Nielsen's 1 s limit)
-const SWAP_HOLD_MS = 400;        // (1000 till Dec 15: the flip now starts at once, the cover turns in when it's ready)
+const SWAP_HOLD_MS = 350;        // a new song: the screen holds still this long at most while its cover is made. (600 till Dec 22: on the car 50 of
+                                  // 74 skips waited all of it, mostly for covers already on its disk; now those come at once and the
+                                  // others are decoded in WebAssembly, ~5x faster)
+const LYR_HOLD_MS = 150;          // ... and for its lyrics no longer than this (they fade in when they come)
+const NOLYR_WAIT_MS = 4000;       // lyrics still not here this long into a song (a slow or dead hotspot: each try waits up to 10 s): the cover goes to the middle
 const LOADING_QUIET_MS = 1200;     // a song's lyrics still loading this long after it started: say so (before: nothing)            // the lyrics (or a message) fade in when they arrive
 const SUB_IN_MS = 600;            // a translation fades in under its line
-const SLOW_MS = 1000 / 30;        // nothing moving fast: 30 frames a second (the head unit is busy); 60 in transitions
-const WORD_MS = 1000 / 40;        // a word lighting (and nothing faster moving): 40 frames a second
-const FRAME_MS = 1000 / 60;       // the animation clock's step: up to 60 different frames a second while lines glide (identical frames still aren't sent)
+const FRAME_MS = 1000 / 60;       // one screen refresh
+// Settings > Lyrics frame rate. Auto: every refresh while a line glides, a song changes or something fades, every other one
+// (an even 30 a second) for the rest; when more than AUTO_LATE of the fast frames come late (the head unit busy), 30 for
+// everything but a flipping cover, for AUTO_REST_MS (twice as long each time it happens again, to AUTO_REST_MAX)
+const HALF = { every: 2 }, AUTO_N = 90, AUTO_LATE = 0.12, AUTO_REST_MS = 60000, AUTO_REST_MAX = 480000;
 const LEAD_MS = 250;              // a line lights up this much before its time (reading takes a moment); its words don't:
                                   // they light on the song's own time (Dec 8, Aref: the first word lit before it was sung)
-const GLIDE_MS = 620;             // the lyrics glide to the next line over this long
+const GLIDE_MS = 760;             // the lyrics glide to the next line over this long (a spring: starts soft, settles slow; Dec 20)
 const STAGGER_MS = 45;            // ... each line below a little after the one above (Apple Music's ripple)
-const FADE_MS = 320;              // a line brightens (and the last one fades) over this long
+const FADE_MS = 520;              // a line brightens (and the last one fades) over this long, eased both ends (Dec 20: 320 linear-ish read as abrupt)
 const NUDGE = 0.3;                // share of a big gap to a new time from the car that the clock takes (over SLEW_MS)
 // the car's time comes in ~0.45 s steps (Dec 2: elapsed 9473 / 9925 / 10372 / 10826): a smaller gap is that rounding,
 // not drift, so the clock takes only a little of it, and every correction is spread over SLEW_MS (an instant nudge
@@ -99,9 +111,20 @@ const easeOut = (e) => 1 - Math.pow(1 - Math.max(0, Math.min(1, e)), 3);
 // decode, the colour blobs) waits until it has landed (artwork.js fullDelay / blobsDelay), so the flip never stutters
 const FLIP_MS = 600, FLIP_STRIPS = 16, FLIP_PERSP = 0.17, FLIP_LIFT = 0.06;
 const FLIP_PX = 240;             // the strips' picture (the cover itself is ART_PX 480)
-const stripId = (k, i) => 200 + k * 20 + i;          // each picture set's cover, cut in FLIP_STRIPS strips
-const slotOf = (a) => Math.max(0, a && a.ids ? SLOTS.indexOf(a.ids) : 0);
+// the flip's strips: two banks (200-215, 220-235), each a song's cover cut in FLIP_STRIPS strips (Dec 19: per picture set
+// they came to 64 strips with four sets; mgu-render holds at most 64 pictures an app, and refused the rest: a blank cover)
+const stripId = (b, i) => 200 + b * 20 + i;
+// which way the cover turns: Next to the right (its left edge comes toward you and sweeps right), Previous to the left
+// (Dec 19, Aref: forward flipped the other way). The perspective's sign per song direction (1 Next, -1 Previous)
+const FLIP_SENSE = -1;
+const slotOf = (a) => (a && a.slotK !== undefined ? a.slotK : 0);
 const easeInOut = (e) => { e = Math.max(0, Math.min(1, e)); return e < 0.5 ? 4 * e * e * e : 1 - Math.pow(-2 * e + 2, 3) / 2; };
+// a critically damped spring (Apple Music's lyric scroll): no jolt at the start (speed 0, unlike easeOut's fastest-first),
+// a long soft settle, exactly 1 at e = 1
+const SPRING_K = 6.6, SPRING_END = 1 - (1 + SPRING_K) * Math.exp(-SPRING_K);
+const spring = (e) => { e = Math.max(0, Math.min(1, e)); const k = SPRING_K * e; return (1 - (1 + k) * Math.exp(-k)) / SPRING_END; };
+// a smooth fade, gentle at both ends (sine): brightening and dimming lines (Dec 20, Aref: fades too linear, too fast)
+const easeSine = (e) => 0.5 - 0.5 * Math.cos(Math.PI * Math.max(0, Math.min(1, e)));
 const mmss = (ms) => { const s2 = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s2 / 60) + ':' + (s2 % 60 < 10 ? '0' : '') + (s2 % 60); };
 
 /** Cut s to fit width w at size (an ellipsis when cut). */
@@ -142,6 +165,7 @@ function nameColours(seed) {
 mgu.run({
     async start(ctx) {
         const { ui, settings, log } = ctx;
+        const VERSION = (ctx.spec && ctx.spec.version) || '?';      // (app.json's; a constant here still said 0.8.1 in December)
         const guard = (name, fn) => function () {
             try { return fn.apply(this, arguments); } catch (e) { log.error('error in ' + name + ': ' + (e && e.stack || e)); return undefined; }
         };
@@ -149,12 +173,17 @@ mgu.run({
             const net = http.client(ctx.dataDir);
             const request = (m, h, p, hd) => net.request(m, h, p, hd);
             const lyrics = new LyricsLib.Lyrics(request, log, 'CarLyrics/' + VERSION + ' (iDrive 7 head-unit app; ' + HOMEPAGE + ')', path.join(ctx.dataDir, 'lyrics'));   // kept on disk: offline next time
-            // covers kept on disk (replays show at once); the sharp decode and the colour blobs after the cover's slide (Dec 14)
-            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), waitUntil: () => flipEnd, trustReady: true });   // (offload: true, the decoder process, was 2-9 s a cover on the car, Dec 15: off)
+            // covers kept on disk (replays show at once); trustReady: a kept cover known to be right isn't checked against the car
+            const artwork = new ART.Artwork(request, log, undefined, { dir: path.join(ctx.dataDir, 'covers'), shared: '/tmp/aref_covers', trustReady: true });
             // songs not in English: the homelab translates them live, lines arriving as they're written (stage/translate.js)
             // a song the homelab's pack hasn't heard: its real timing asked for as it plays (stage/words.js)
             const words = new WD.Words((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
             const translator = new TR.Translator((m, h, p, hd, b) => net.request(m, h, p, hd, b), log, ctx.dataDir, path.join(ctx.dataDir, 'lyrics'), LyricsLib.Lyrics.diskKey);
+            // our own lyrics files (LRCLIB's, and pack files rewritten with word times or translations) under a budget: the
+            // head unit's disk quota was full Dec 20 (-122). Never the playing song's file; the older ones found once, later
+            const ownLyrics = new OF.OwnFiles(path.join(ctx.dataDir, 'lyrics'), log, { keep: () => (cur && cur.title ? [LyricsLib.Lyrics.diskKey(cur) + '.json'] : []) });
+            lyrics.own = ownLyrics; words.own = ownLyrics; translator.own = ownLyrics;
+            setTimeout(guard('own lyrics files', () => ownLyrics.scanOnce()), 45000);
             const np = new NP.NowPlaying(ctx.signals, log, IFACES);
             // Inter (OFL), the open look-alike of Apple's SF Pro: data/fonts/, baked by tools/bake_fonts.py
             let F_BOLD = 'bold', F_MED = 'label';
@@ -175,7 +204,8 @@ mgu.run({
             /* ---------- the track, and the clock that follows the car's time in it ---------- */
             let cur = null;           // { key, title, artist, album, duration, playing }
             const songsSeen = [];     // the songs played, oldest first (the last: this one): Previous goes back one
-            let flipIds = 0;          // one per song change (a corrected artist isn't one): each turns the cover once
+            let flipIds = 0;
+            const heard = new Map();  // key -> { title, artist, album } of the songs played (for the one before, below)          // one per song change (a corrected artist isn't one): each turns the cover once
             let songDir = 1;          // the last change: 1 on to the next song, -1 back to the one before
             let clk = null;           // { pos, at, playing, last }: the song's time pos (ms) at at (ms epoch)
             let idle = false;         // off screen a minute: subscriptions closed (see "idle off screen" below)
@@ -201,6 +231,10 @@ mgu.run({
                     // song's or comes with this song's first time update (below)
                     const last = cur ? cur.duration : 0;
                     const fid = fix ? cur.flipId : ++flipIds;
+                    // (Dec 19) the song before, from our own history: the car never fills prevItemMetadata or nextItemMetadata
+                    // for CarPlay (none in any log), so Previous is the one we can hold ready
+                    if (cur && !fix) heard.set(cur.key, { title: cur.title, artist: cur.artist, album: cur.album, key: cur.key });
+                    if (heard.size > 60) heard.delete(heard.keys().next().value);
                     cur = { key: key, title: t.title, artist: t.artist, album: t.album, duration: t.duration && t.duration !== last ? t.duration : 0, playing: true, since: Date.now(), lastLen: last, from: t.from, flipId: fid };
                     if (cur.duration) log.info('track length: "' + cur.title + '" by "' + cur.artist + '" = ' + cur.duration + ' ms');
                     clk = null; startAt = Date.now();
@@ -242,31 +276,39 @@ mgu.run({
                 : lyrics.get({ title: cur.title, artist: cur.artist, album: cur.album, duration: cur.duration }));
             const offset = () => Number(settings.get('offset')) || 0;
             const position = (now) => (clk ? clockAt(now || Date.now()) : (now || Date.now()) - startAt) + offset();
-            const sync = () => { startAt = Date.now(); say('Sincronizzato: la canzone parte ora'); };
-            ui.onClick('BTN_SYNC', guard('sync', sync));
 
             /* ---------- artwork: uploaded to the renderer once per song ---------- */
             let lastArt = null, artState = null;
-            const slotVer = [null, null, null, null];         // the artwork version in each picture set
-            const slotBlobs = [null, null, null, null];       // ... and whose blobs it holds
-            const stripSong = [null, null, null, null], stripVer = [-1, -1, -1, -1];   // ... and whose flip strips (by song; -1: being cut)
+            const slotVer = [null, null, null];         // the artwork version in each picture set
+            // the two strip banks: whose song's strips each holds, and whether they're cut (4 sets x 7 + 2 x 16 = 60 pictures)
+            const bankKey = [null, null], bankReady = [false, false];
+            const bankOf = (song) => (song ? bankKey.indexOf(song) : -1);
+            /** A bank for song's strips: its own, else one whose song isn't in keep (the songs a flip may draw now or next). */
+            function claimBank(song, keep) {
+                const have = bankOf(song);
+                if (have >= 0) return have;
+                const b = [0, 1].find((i) => !bankKey[i] || keep.indexOf(bankKey[i]) < 0);
+                if (b === undefined) return -1;
+                bankKey[b] = song; bankReady[b] = false;
+                return b;
+            }
+            const flipOn = () => settings.get('skip_anim') !== 'fade';
+            /** The songs whose strips must stay: the one playing, a flip's front, the staged next. */
+            const keepSongs = () => [cur && cur.key, slide && slide.prev && slide.prev.a && slide.prev.a.songKey, stages.next && stages.next.key].filter(Boolean);
             // the next and the previous song's pictures held ahead of a skip: { k, ver, key, send: [image ids still to send] }
             const stages = { next: null, prev: null };
             const stagedIn = (k) => (stages.next && stages.next.k === k) || (stages.prev && stages.prev.k === k);
             /** A cover cut in FLIP_STRIPS strips of a FLIP_PX copy (every ART_PX / FLIP_PX-th pixel: ~5 ms). */
-            function cutStrips(k, src) {
+            function cutStrips(b, src) {
+                // (whole pixels, not their four bytes: a quarter of the work)
                 const P = FLIP_PX, w = P / FLIP_STRIPS, step = ART.ART_PX / P, SW = ART.ART_PX;
+                const from = src.byteOffset & 3 ? new Uint32Array(new Uint8Array(src).buffer) : new Uint32Array(src.buffer, src.byteOffset, SW * SW);
                 for (let i = 0; i < FLIP_STRIPS; i++) {
-                    const st = new Uint8Array(w * P * 4);
-                    for (let row = 0; row < P; row++) {
-                        const sr = row * step * SW;
-                        for (let c = 0; c < w; c++) {
-                            const si = (sr + (i * w + c) * step) * 4, di = (row * w + c) * 4;
-                            st[di] = src[si]; st[di + 1] = src[si + 1]; st[di + 2] = src[si + 2]; st[di + 3] = src[si + 3];
-                        }
-                    }
-                    record.setImage(stripId(k, i), w, P, st);
+                    const st = new Uint32Array(w * P);
+                    for (let row = 0, d = 0; row < P; row++) for (let c = 0, q = row * step * SW + i * w * step; c < w; c++, q += step) st[d++] = from[q];
+                    record.setImage(stripId(b, i), w, P, new Uint8Array(st.buffer));
                 }
+                bankReady[b] = true;
             }
             let newCover = false;
             /** The picture sets something on screen uses now: the cover, a flip's front, the backdrop and what fades out. */
@@ -287,7 +329,7 @@ mgu.run({
                 const st = stages[which], key = track.title + '|' + track.artist;
                 if (st && st.key === key) return;                                     // (already held)
                 const e = artwork.cache.get(ART.Artwork.key(track));
-                if (!e || e.state !== 'ready' || e.soft || !e.cover || !e.blur || !e.blobs) { if (process.env.STAGE_DEBUG) log.info('stage ' + which + ': not ready (' + (e ? e.state + (e.soft ? ' soft' : '') + (e.blobs ? '' : ' no blobs') : 'not in the cache') + ')'); return; }
+                if (!e || e.state !== 'ready' || !e.cover || !e.blur || !e.blobs) return;
                 const have = slotVer.indexOf(e.ver);
                 if (have >= 0) {
                     // its pictures are in a set already (the previous song: the set it was shown from): held there, nothing to send
@@ -295,16 +337,17 @@ mgu.run({
                     return;
                 }
                 const used = setsInUse(), other = stages[which === 'next' ? 'prev' : 'next'];
-                const k = [3, 2, 0, 1].find((i) => !used.has(i) && !(other && other.k === i));
+                const k = [2, 0, 1].find((i) => !used.has(i) && !(other && other.k === i));
                 if (k === undefined) return;
                 const sl = SLOTS[k];
                 record.setImage(sl.art, ART.ART_PX, ART.ART_PX, e.cover);
                 record.setImage(sl.bg, ART.BG_W, ART.BG_H, e.blur); record.setImage(sl.bg2, ART.BG_W, ART.BG_H, e.blur2);
                 e.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
-                slotVer[k] = e.ver; slotBlobs[k] = e.ver; e.ids = sl;
-                cutStrips(k, e.cover); stripSong[k] = key; stripVer[k] = e.ver;
+                slotVer[k] = e.ver; e.ids = SLOTS[k]; e.slotK = k; e.songKey = key;
                 const send = [sl.art, sl.bg, sl.bg2, sl.blob, sl.blob + 1, sl.blob + 2, sl.blob + 3];
-                for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(k, i));
+                // its flip strips, when a bank is free (the next song's, mostly; a previous song's face turns in whole)
+                const bk = claimBank(key, keepSongs().filter((x) => x !== key));
+                if (bk >= 0 && !bankReady[bk] && flipOn()) { cutStrips(bk, e.cover); for (let i = 0; i < FLIP_STRIPS; i++) send.push(stripId(bk, i)); }
                 stages[which] = { k: k, ver: e.ver, key: key, send: send };
                 log.info(which + ' song staged: "' + track.title + '" in set ' + k + ' (' + send.length + ' pictures to send ahead)');
             }
@@ -331,25 +374,37 @@ mgu.run({
                     // its strips, for the flip: once per song (its first picture: mid-turn a soft one doesn't show), cut
                     // after this frame (Dec 15: every picture, in the frame, cost the busy car ~20-30 ms a cover); a face
                     // whose strips aren't cut yet is drawn whole (flipFace)
-                    if (stripSong[k] !== (cur && cur.key)) {
-                        stripSong[k] = cur && cur.key; stripVer[k] = -1;
-                        const src = a.cover, ver = a.ver, kk = k;
-                        setTimeout(() => { if (slotVer[kk] === ver) { const t0 = Date.now(); cutStrips(kk, src); stripVer[kk] = ver; log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
-                    } else if (stripVer[k] !== -1) stripVer[k] = a.ver;      // (the same song's sharper picture: its strips stay)
+                    const song = cur && cur.key;
+                    if (song && bankOf(song) < 0 && flipOn()) {
+                        const b = claimBank(song, keepSongs().filter((x) => x !== song)), src = a.cover;
+                        if (b >= 0) setTimeout(() => { if (bankKey[b] === song && !bankReady[b]) { const t0 = Date.now(); cutStrips(b, src); log.info('artwork timing: flip strips cut in ' + (Date.now() - t0) + ' ms'); } }, 0);
+                    }   // (the same song's sharper picture: its strips stay)
                     record.setImage(sl.bg, ART.BG_W, ART.BG_H, a.blur);
                     record.setImage(sl.bg2, ART.BG_W, ART.BG_H, a.blur2);
-                    slotVer[k] = a.ver; slotBlobs[k] = null;
+                    a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b));
+                    slotVer[k] = a.ver;
                 }
-                // the blobs come a moment after the cover (artwork.js): into its set once they're there
-                if (a.blobs && slotBlobs[k] !== a.ver) { const sl = SLOTS[k]; a.blobs.forEach((b, i) => record.setImage(sl.blob + i, ART.BLOB_PX, ART.BLOB_PX, b)); slotBlobs[k] = a.ver; }
-                a.ids = SLOTS[k];
+                a.ids = SLOTS[k]; a.slotK = k;
+                a.songKey = cur && cur.key;
                 return a;
             };
 
             /* ---------- smooth changes: what's on screen, what it fades from, and the frame pace ---------- */
             let back = { a: null, P: null, key: '' }, backPrev = null, backAt = 0;
-            let busyUntil = 0, lastDrawAt = 0, wordUntil = 0;
+            let busyUntil = 0, lastDrawAt = 0, wordUntil = 0, fnow = 0;   // fnow: the frame's time (frameClock)
+            const slowFrames = [];             // [when, ms] frames whose own drawing took over 60 ms (the stall log)
             let lyrShown = null, lyrAt = 0;        // the lyrics entry on screen, and when it came
+            let swap = { key: null, at: 0, rev: 0, old: null };   // the song change: when, when it was revealed, the last song's lyrics
+            let lastSynced = null;                  // the synced lyrics last drawn: { key, lines, p } (to fade out on a change)
+            // the song's name on screen: changes at the reveal, crossfading with the background (not at the first event)
+            let songShown = null, songPrev = null, songAt = 0;
+            /** fn(t) draws a name (t: { title, artist, album }); during the crossfade the last one fades out under the new. */
+            function withSong(cv, now, fn) {
+                const t = songShown || cur, f = songPrev ? easeInOut((now - songAt) / ART_FADE_MS) : 1;
+                if (f >= 1 || !songPrev) { songPrev = null; fn(t); return; }
+                const base = cv.fade();
+                cv.fade(base * (1 - f)); fn(songPrev); cv.fade(base * f); fn(t); cv.fade(base);
+            }
             const busy = (until) => { if (until > busyUntil) busyUntil = until; };
             /** the background and cover to show: a change starts a crossfade from the last ones */
             let flipEnd = 0;       // when the running flip lands (artwork.js waits till then for its slow work)
@@ -439,8 +494,6 @@ mgu.run({
 
             /* ---------- the page ---------- */
             FS.setup(ctx);                            // where the kit runs the screen: the page's own buttons and tabs
-            let probe = false;                        // the Probe tab
-            if (ctx.onTab) ctx.onTab(guard('tab', (i) => { probe = i === 1; page = 0; vpage = 0; showButtons(); }));
 
             /** The layout in the safe area A: the cover centred in the left half, the lyrics in the right half. */
             // 0.5.1-0.5.3 kept the arrangement in 'layout', which is the kit's (full screen or BMW's frame): moved over
@@ -453,7 +506,7 @@ mgu.run({
              * a slim glass progress pill at the bottom, a round ⋯ glass button top right (Settings). */
             function geoGlass(A) {
                 const top = A.y + 120, bottom = A.bottom - 64;
-                return { A: A, glass: true, LX: A.x + 48, LW: A.w - (controlsOn() ? 152 : 96), top: top, bottom: bottom };
+                return { A: A, glass: true, LX: A.x + 48, LW: A.w - 96, top: top, bottom: bottom };
             }
             function glassRect(cv, x, y, w, h, r) {
                 // Liquid Glass on a blurred backdrop: a light frosted fill, a brighter rim, a highlight along the top;
@@ -464,8 +517,22 @@ mgu.run({
                 cv.roundRect(x + r * 0.6, y + 1.5, w - r * 1.2, 1.5, 1, G.withAlpha(WHITE, 0.35));
             }
             function openSettings() { try { const b = ui.rhmi && ui.rhmi.getByName('BTN_SETTINGS'); if (b && b.emit) b.emit('action', {}); } catch (e) { log.warn('settings: ' + e.message); } }
-            /** ⋯ (Settings), a round glass button top right: there's no Settings tab in the header. */
+            /**
+             * ⋯ (Settings), a round glass button top right, only for MORE_MS after a touch (Dec 22, Aref: nothing on the
+             * page but the lyrics, the cover and the song's names).
+             */
+            const MORE_MS = 4000;
+            let touchedAt = 0;
+            if (ctx.onTouch) ctx.onTouch(() => { const t = Date.now(); if (t - touchedAt > MORE_MS) { touchedAt = t; busy(t + 300); } else touchedAt = Math.max(touchedAt, t - 300); return false; });
             function moreButton(cv, A) {
+                const t = Date.now() - touchedAt, k = Math.min(easeOut(t / 250), easeOut((MORE_MS - t) / 300)), b = cv.fade();
+                if (t >= MORE_MS || k <= 0) return;
+                if (t > MORE_MS - 350) busy(Date.now() + 60);
+                cv.fade(b * k);
+                drawMore(cv, A);
+                cv.fade(b);
+            }
+            function drawMore(cv, A) {
                 const d = 64, mx = A.right - 24 - d, my = A.y + 24;
                 glassRect(cv, mx, my, d, d, d / 2);
                 for (let k = -1; k <= 1; k++) cv.circle(mx + d / 2 + k * 13, my + d / 2, 4, WHITE);
@@ -474,17 +541,17 @@ mgu.run({
             function glassChrome(cv, Q, a, P, now) {
                 const A = Q.A, B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
                 // the capsule: cover, title, artist
-                const s = 76, cx = A.x + 24, cy = A.y + 18, tw = Math.min(620, Math.max(cv.textWidth(LyricsLib.fold(cur.title), 28, B), cv.textWidth(LyricsLib.fold(cur.artist || ''), 22, M)));
+                const sn = songShown || cur, s = 76, cx = A.x + 24, cy = A.y + 18, tw = Math.min(620, Math.max(cv.textWidth(LyricsLib.fold(sn.title), 28, B), cv.textWidth(LyricsLib.fold(sn.artist || ''), 22, M)));
                 glassRect(cv, cx, cy, s + tw + 52, s + 16, (s + 16) / 2);
                 // the small cover turns on a skip too (Dec 15: "every single time")
                 const run = flipNow(now);
-                if (run) { flipFace(cv, run.front ? slide.prev.a : a, cx + 8, cy + 8, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th)); busy(now + 40); }
+                if (run) { flipFace(cv, run.front ? slide.prev.a : a, cx + 8, cy + 8, s, run.front ? run.th : run.th - Math.PI, slide.dir * FLIP_SENSE, Math.max(0, run.th)); busy(now + 40); }
                 coverDraw(cv, now, cx + 8, cy + 8, s, 12, a, P, run);
-                cv.text(fit(cv, cur.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
-                cv.text(fit(cv, cur.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
+                withSong(cv, now, (t) => {
+                    cv.text(fit(cv, t.title, 28, 620, B), cx + s + 26, cy + 44, 28, WHITE, B);
+                    cv.text(fit(cv, t.artist || '', 22, 620, M), cx + s + 26, cy + 74, 22, G.withAlpha(WHITE, 0.66), M);
+                });
                 moreButton(cv, A);
-                // back, play / pause, forward: a glass pill beside the (...) button, top right
-                if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64);
                 // progress: a slim glass pill with the times
                 const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, pw = Math.min(760, A.w - 96), px = A.x + (A.w - pw) / 2, py = A.bottom - 50;
                 glassRect(cv, px, py, pw, 36, 18);
@@ -497,12 +564,16 @@ mgu.run({
                 // sensor view before the car's time did)
             }
 
+            /** No lyrics (Dec 20): the cover alone in the middle, as big as fits with its names and progress under it. */
+            let centerMix = 0, centerFrom = 0, centerTo = 0, centerAt = 0;
+            const CENTER_MS = 720;           // (Dec 21: the stage's whole move: the cover over STAGE_COVER_MS, then the names, staggered)
+            const STAGE_COVER_MS = 560, STAGE_TEXT_AT = 220, STAGE_TEXT_MS = 280;
             function geo(A) {
                 const S = Math.round(Math.max(200, Math.min(480, (A.h - 150) * (COVER_SIZES[settings.get('cover_size')] || 1))));
                 const half = A.x + Math.round(A.w * 0.46);
                 const colH = S + 150, x0 = A.x + Math.round((half - A.x - S) / 2), y0 = A.y + Math.max(0, Math.round((A.h - colH) / 2));
                 const LX = half + 20;
-                return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - (controlsOn() ? 112 : 56) - LX };
+                return { A: A, S: S, x0: x0, y0: y0, LX: LX, LW: A.right - 56 - LX };
             }
 
             /** The blurred artwork behind everything (or the song's colours), drifting slowly while it plays. */
@@ -570,7 +641,7 @@ mgu.run({
                 base(ids(a).bg, 1.35, 0);
                 cv.alpha(0.45); base(ids(a).bg2, 1.5, 2); cv.alpha(1);
                 BLOBS.forEach((b, i) => {
-                    if (i >= a.blobs.length) return;
+                    if (!a.blobs || i >= a.blobs.length) return;
                     const size = fullH * b.s * (1 + 0.14 * Math.sin(t * 0.21 + b.px * 1.7));
                     const cx = W / 2 + Math.sin(t * b.wx + b.px) * b.ax * W, cy = fullH / 2 + Math.sin(t * b.wy + b.py) * b.ay * fullH;
                     cv.alpha(b.alpha); cv.image(ids(a).blob + i, cx - size / 2, cy - size / 2, size, size);
@@ -583,7 +654,7 @@ mgu.run({
                     // two blurred layers of the cover drifting past each other, slowly, as Apple Music's background flows
                     // Settings > Background motion: still (default), a gentle drift, or Flow (the cover's colours swirling, below)
                     const motion = settings.get('bg_motion') || 'still', d = motion === 'drift' ? flowClock(now) : 0;
-                    if (motion === 'flow' && a.blobs && cv.pictures !== 'opaque') { flow(cv, a, flowClock(now), fullH); return dimming(cv, fullH, x0); }
+                    if (motion === 'flow' && cv.pictures !== 'opaque') { flow(cv, a, flowClock(now), fullH); return dimming(cv, fullH, x0); }
                     // drift: each layer wanders ~14 % of the screen and breathes (zooms 6 % in and out) over 30-50 s, the
                     // two at different speeds, so the colours visibly flow (Nov 21: 7 % over ~1 min read as still)
                     const layer = (id, sc, fx, fy, ph) => {
@@ -652,69 +723,11 @@ mgu.run({
                 // the next song first; then the previous one (most often the song just played: its pictures are still in a
                 // set, held there; else looked up from the disk like the next)
                 if (nextTrack && !(nextTrack.title === cur.title && nextTrack.artist === cur.artist)) { artwork.prefetch(nextTrack); lyrics.get(nextTrack); stage('next', nextTrack); }
-                if (prevTrack && !(prevTrack.title === cur.title && prevTrack.artist === cur.artist)) { artwork.prefetch(prevTrack); lyrics.get(prevTrack); stage('prev', prevTrack); }
+                // the previous song: the car's (never seen yet), else the last one we heard that isn't this one
+                // (songsSeen is the queue as we've walked it: Previous pops it, so its next-to-last is where Previous goes)
+                const before = prevTrack || (songsSeen.length >= 2 ? heard.get(songsSeen[songsSeen.length - 2]) : null);
+                if (before && !(before.title === cur.title && before.artist === cur.artist)) { artwork.prefetch(before); lyrics.get(before); stage('prev', before); }
             }), 1500);
-
-            /* ---------- back, play / pause, forward (Settings > Screen > Playback buttons) ---------- */
-            // BMW's media player takes the same presses as the steering wheel's: MediaPlayer.sendButtonEvent on the
-            // source that's playing (CarPlay's or a Bluetooth phone's), a PRESS then a RELEASE
-            const mpProxies = {};
-            async function mediaPress(btn) {
-                const m = /MediaPlayer\/(\w+)/.exec((cur && cur.from) || ''), inst = m ? m[1] : 'CarPlayMedia';
-                log.info('button ' + btn + ' pressed (' + inst + ')');
-                try {
-                    if (!mpProxies[inst]) mpProxies[inst] = await ctx.signals.proxy('de.bmw.infotainment.entertainment.mediaplayer.MediaPlayer', inst);
-                    const p = mpProxies[inst];
-                    // held 200 ms like a real key (Dec 2: PRESS and RELEASE 30 ms apart were answered OK, CarPlay did nothing)
-                    const before = { title: cur && cur.title, at: Date.now() };
-                    const r1 = await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'PRESS' }, 3000);
-                    await new Promise((r) => setTimeout(r, 200));
-                    await ctx.signals.call(p, 'sendButtonEvent', { button: btn, action: 'RELEASE' }, 3000);
-                    log.info('button ' + btn + ' on ' + inst + ' -> ' + JSON.stringify(r1));
-                    // did anything happen? (the song or the play state changing within 2 s)
-                    setTimeout(() => {
-                        const changed = (cur && cur.title) !== before.title || lastPlayChange > before.at;
-                        log.info('button ' + btn + ': ' + (changed ? 'took effect' : 'no effect seen in 2 s'));
-                    }, 2000);
-                } catch (e) { log.warn('button ' + btn + ' on ' + inst + ': ' + (e && e.message || e)); delete mpProxies[inst]; }
-            }
-            const ctlPressed = {};
-            const ctlLit = (k) => Date.now() - (ctlPressed[k] || 0) < 220;
-            // off by default (Dec 4): the car answers OK to every press but CarPlay never acts on it (no play state or song change
-            // followed any press); a new key, so the earlier 'on' doesn't carry over
-            const controlsOn = () => settings.get('controls_v2') === true;
-            // a solid triangle (anti-aliased by the renderer)
-            const tri = (cv, p, col) => cv.quad([p[0], p[1], p[2], p[2]], col);
-            // backward.fill / play.fill / pause.fill / forward.fill, as in Apple Music's player
-            function glyph(cv, kind, cx, cy, sz, col) {
-                if (kind === 'play') { tri(cv, [[cx - sz * 0.3, cy - sz * 0.42], [cx + sz * 0.44, cy], [cx - sz * 0.3, cy + sz * 0.42]], col); return; }
-                if (kind === 'pause') { cv.roundRect(cx - sz * 0.3, cy - sz * 0.38, sz * 0.2, sz * 0.76, sz * 0.07, col); cv.roundRect(cx + sz * 0.1, cy - sz * 0.38, sz * 0.2, sz * 0.76, sz * 0.07, col); return; }
-                const d = kind === 'next' ? 1 : -1, w = sz * 0.46, h = sz * 0.36;
-                for (let k = 0; k < 2; k++) {
-                    const tip = cx + d * (k === 0 ? w * 0.02 : w), base = tip - d * w;
-                    tri(cv, [[base, cy - h], [tip, cy], [base, cy + h]], col);
-                }
-            }
-            /**
-             * back, play / pause, forward: one Liquid Glass capsule standing under the (...) button, as wide as it (the
-             * knob moves (...), then the three, top to bottom, as they're page targets)
-             */
-            function controls(cv, x, top, d) {
-                if (!cv.own) return;
-                const h = d * 3, cx = x + d / 2;
-                glassRect(cv, x, top, d, h, d / 2);
-                const items = [['prev', 'ITEM_PREV'], [cur.playing ? 'pause' : 'play', cur.playing ? 'PAUSE' : 'PLAY'], ['next', 'ITEM_NEXT']];
-                items.forEach((it, i) => {
-                    const by = top + d * i + d / 2, sz = d * (i === 1 ? 0.5 : 0.44);
-                    if (ctlLit(it[0])) cv.circle(cx, by, d * 0.42, G.withAlpha(WHITE, 0.18));
-                    glyph(cv, it[0], cx, by, sz, WHITE);
-                    FS.button(cv, 'media-' + it[0], x, top + d * i, d, d, guard('media', () => {
-                        ctlPressed[it[0]] = Date.now(); busy(Date.now() + 300);
-                        if (it[1] === 'PAUSE' || it[1] === 'PLAY') { cur.playing = it[1] === 'PLAY'; if (clk) { clk.pos = clockAt(Date.now()); clk.slew = null; clk.at = Date.now(); clk.playing = cur.playing; } }
-                        mediaPress(it[1]);
-                    }), { r: d / 2, slop: 4 });
-                });
-            }
 
             /**
              * One face of the flipping cover at its own angle ang (front 0..90 degrees, back -90..0): FLIP_STRIPS upright
@@ -724,14 +737,18 @@ mgu.run({
             function flipFace(cv, fa, x, y, s, ang, dir, th) {
                 const cx = x + s / 2, cy = y + s / 2, co = Math.cos(ang), si = Math.sin(ang), L = 1 - FLIP_LIFT * Math.sin(th);
                 if (co < 0.07) return;                          // (edge on: nothing worth drawing)
-                const k = slotOf(fa), edge = (X) => { const d = -FLIP_PERSP * (2 * X / s) * si * dir, z = 1 / (1 + d); return { x: cx + X * co * z * L, z: z }; };
+                const b = fa ? bankOf(fa.songKey) : -1, edge = (X) => { const d = -FLIP_PERSP * (2 * X / s) * si * dir, z = 1 / (1 + d); return { x: cx + X * co * z * L, z: z }; };
+                if (!fa) {                                      // no picture yet: one flat face (in strips its overlaps showed as stripes)
+                    const l = edge(-s / 2), q = edge(s / 2), hl = s * L * l.z / 2, hq = s * L * q.z / 2, P = [[l.x, cy - hl], [q.x, cy - hq], [q.x, cy + hq], [l.x, cy + hl]];
+                    cv.quad(P, G.withAlpha(WHITE, 0.08)); cv.quad(P, G.withAlpha('#000000', 0.42 * Math.abs(si) * 0.75));
+                    return;
+                }
                 for (let i = 0; i < FLIP_STRIPS; i++) {
                     const X0 = (i / FLIP_STRIPS - 0.5) * s, X1 = ((i + 1) / FLIP_STRIPS - 0.5) * s;
                     const a0 = edge(X0), a1 = edge(X1), zm = (a0.z + a1.z) / 2, h = s * L * zm;
                     const sx = Math.min(a0.x, a1.x), sw = Math.abs(a1.x - a0.x) + 0.7;     // (a hair of overlap: no seams)
-                    if (fa && stripVer[k] !== -1) cv.image(stripId(k, i), sx, cy - h / 2, sw, h);
-                    else if (fa) { if (i === 0) wholeFace(cv, fa, edge, s, cy, L); }      // (strips not cut yet: the picture whole)
-                    else cv.fillRect(sx, cy - h / 2, sw, h, G.withAlpha(WHITE, 0.08));
+                    if (fa && b >= 0 && bankReady[b]) cv.image(stripId(b, i), sx, cy - h / 2, sw, h);
+                    else if (i === 0) { wholeFace(cv, fa, edge, s, cy, L); }      // (strips not cut yet: the picture whole)
                     const shade = 0.42 * Math.abs(si) * (0.75 + 0.25 * Math.max(0, 1 - zm));
                     if (shade > 0.01) cv.fillRect(sx, cy - h / 2, sw, h, G.withAlpha('#000000', shade));
                 }
@@ -743,7 +760,7 @@ mgu.run({
                 cv.image(ids(fa).art, Math.min(l.x, r.x), cy - h / 2, Math.abs(r.x - l.x), h);
             }
 
-            function coverColumn(cv, Q, a, P, now) {
+            function coverColumn(cv, Q, a, P, now, textA) {
                 const x = Q.x0, y = Q.y0, s = Q.S, r = Math.round(s * 0.04);
                 // a soft shadow under the cover: while it flips, under the turning card's own outline (Dec 15, Aref: the
                 // full-size shadow showed as a black square behind the flip), lighter as the card turns edge on
@@ -752,7 +769,7 @@ mgu.run({
                     let sx = x, sw = s, sh = s, sy = y, k0 = 1;
                     if (run) {
                         const ang = run.front ? run.th : run.th - Math.PI, co = Math.cos(ang), si = Math.sin(ang), L = 1 - FLIP_LIFT * Math.sin(Math.max(0, run.th));
-                        const cx = x + s / 2, cy = y + s / 2, ed = (X) => { const z = 1 / (1 - FLIP_PERSP * (2 * X / s) * si * slide.dir); return { x: cx + X * co * z * L, z: z }; };
+                        const cx = x + s / 2, cy = y + s / 2, ed = (X) => { const z = 1 / (1 - FLIP_PERSP * (2 * X / s) * si * slide.dir * FLIP_SENSE); return { x: cx + X * co * z * L, z: z }; };
                         const l = ed(-s / 2), rr = ed(s / 2);
                         sx = Math.min(l.x, rr.x); sw = Math.abs(rr.x - l.x); sh = s * L * Math.min(l.z, rr.z); sy = cy - sh / 2; k0 = Math.max(0, co);
                     }
@@ -760,17 +777,23 @@ mgu.run({
                 }
                 if (run) {
                     // the flip (a skip): the front (the last cover) turns away, edge on at the middle, the back (this one) turns in
-                    flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir, Math.max(0, run.th));
+                    flipFace(cv, run.front ? slide.prev.a : a, x, y, s, run.front ? run.th : run.th - Math.PI, slide.dir * FLIP_SENSE, Math.max(0, run.th));
                     busy(now + 40);
                 }
                 coverDraw(cv, now, x, y, s, r, a, P, run);
+                // (the no-lyrics stage draws its own names beside the cover: these fade out as it comes in)
+                if (textA !== undefined && textA <= 0.01) return;
+                const fbT = cv.fade(); if (textA !== undefined) cv.fade(fbT * textA);
                 const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true };
-                let ty = y + s + 46, size = 30;
-                while (size > 22 && cv.textWidth(LyricsLib.fold(cur.title), size, B) > s) size -= 2;
-                cv.text(fit(cv, cur.title, size, s, B), x, ty, size, WHITE, B);
+                let ty = y + s + 46;
+                withSong(cv, now, (t) => {
+                    let size = 30;
+                    while (size > 22 && cv.textWidth(LyricsLib.fold(t.title), size, B) > s) size -= 2;
+                    cv.text(fit(cv, t.title, size, s, B), x, ty, size, WHITE, B);
+                    const by = [t.artist, t.album].filter(Boolean).join('  ·  ');
+                    cv.text(fit(cv, by, 22, s, M), x, ty + 32, 22, G.withAlpha(WHITE, 0.62), M);
+                });
                 ty += 32;
-                const by = [cur.artist, cur.album].filter(Boolean).join('  ·  ');
-                cv.text(fit(cv, by, 22, s, M), x, ty, 22, G.withAlpha(WHITE, 0.62), M);
                 // the progress line, and the times under it
                 const py = ty + 28, pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0;
                 // Apple Music's: a rounded bar a little thicker than a line, the played part white, the times under its ends
@@ -780,6 +803,54 @@ mgu.run({
                 if (dur) cv.text('-' + mmss(dur - pos), x + s, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
                 const state = !cur.playing ? 'In pausa' : !clk ? 'Tempo dal cambio di canzone' : '';
                 if (state) cv.text(state, x + s / 2, py + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
+                cv.fade(fbT);
+            }
+            /**
+             * No lyrics (Dec 21, Aref: the cover alone in the middle left the sides empty; "look at Apple's designs"): Apple's
+             * own layout for a wide screen with no lyrics panel, as CarPlay's and Apple TV's Now Playing: the cover large, left
+             * of centre, and beside it the song's title, artist and album stacked, left-aligned, the progress under them.
+             */
+            function geoStage(A) {
+                const S = Math.round(Math.max(220, Math.min(500, A.h - 120)));
+                const TW = Math.round(Math.max(360, Math.min(760, A.w * 0.42))), GAP = Math.round(S * 0.14);
+                const x0 = A.x + Math.round((A.w - (S + GAP + TW)) / 2), y0 = A.y + Math.round((A.h - S) / 2);
+                return { A: A, S: S, x0: x0, y0: y0, TX: x0 + S + GAP, TW: TW, LX: A.x, LW: A.w };
+            }
+            /**
+             * The names beside the stage's cover, coming in as the HUD's panels do (Dec 21, Aref): each line slides in from the
+             * right and fades up, one after another (STAGE_STAGGER_MS), and goes out the same way back. cm: the stage's mix.
+             */
+            const STAGE_STAGGER_MS = 70, STAGE_SLIDE = 56;
+            function stageText(cv, C, now, cm) {
+                const B = { font: F_BOLD, literal: true }, M = { font: F_MED, literal: true }, fb = cv.fade();
+                // (they start once the cover is well on its way, and on the way back they leave first)
+                const step = (k) => { const e = easeOut(Math.max(0, Math.min(1, (cm * CENTER_MS - STAGE_TEXT_AT - k * STAGE_STAGGER_MS) / STAGE_TEXT_MS))); return { a: e, dx: Math.round(STAGE_SLIDE * (1 - e)) }; };
+                const x = C.TX, w = C.TW, cy = C.y0 + C.S / 2;
+                withSong(cv, now, (t) => {
+                    // the title: big, down to 2 lines (fitted smaller first), then the artist and the album
+                    let size = 56;
+                    const fold = LyricsLib.fold(t.title || '');
+                    while (size > 38 && cv.textWidth(fold, size, B) > w * 1.9) size -= 2;
+                    const rows = wrap(cv, t.title || '', size, w, 2, B);
+                    const lh = Math.round(size * 1.12), titleH = rows.length * lh;
+                    const blockH = titleH + 14 + 40 + (t.album ? 34 : 0) + 64;
+                    let y = Math.round(cy - blockH / 2) + Math.round(size * 0.82);
+                    let st = step(0);
+                    cv.fade(fb * st.a); rows.forEach((r, i) => cv.text(r, x + st.dx, y + i * lh, size, WHITE, B));
+                    y += titleH - lh + 14 + 38;
+                    st = step(1); cv.fade(fb * st.a); cv.text(fit(cv, t.artist || '', 34, w, M), x + st.dx, y, 34, G.withAlpha(WHITE, 0.78), M);
+                    if (t.album) { y += 34; st = step(2); cv.fade(fb * st.a); cv.text(fit(cv, t.album, 24, w, M), x + st.dx, y, 24, G.withAlpha(WHITE, 0.5), M); }
+                    // the progress: Apple Music's bar, the times under its ends
+                    y += 40; st = step(3); cv.fade(fb * st.a);
+                    const pos = Math.max(0, position(now) - offset()), dur = cur.duration || 0, px = x + st.dx;
+                    cv.roundRect(px, y, w, 7, 3.5, G.withAlpha(WHITE, 0.22));
+                    if (dur) cv.roundRect(px, y, Math.max(7, Math.min(1, pos / dur) * w), 7, 3.5, G.withAlpha(WHITE, 0.92));
+                    cv.text(mmss(pos), px, y + 30, 16, G.withAlpha(WHITE, 0.55), M);
+                    if (dur) cv.text('-' + mmss(dur - pos), px + w, y + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'right' }, M));
+                    const state = !cur.playing ? 'In pausa' : '';
+                    if (state) cv.text(state, px + w / 2, y + 30, 16, G.withAlpha(WHITE, 0.55), Object.assign({ align: 'center' }, M));
+                });
+                cv.fade(fb);
             }
 
             /* the lyrics' layout for a song: each line wrapped, and where it sits (cached; textWidth isn't free) */
@@ -811,7 +882,7 @@ mgu.run({
                 if (!b.subs || !b.subs.length) return;
                 const S = subSize(), o = { font: F_MED, literal: true }, y0 = y + b.rows.length * LYR.lh + S.pad;
                 // just arrived (live translation): it fades in
-                if (b.line && b.line.trAt) { const k = easeOut((Date.now() - b.line.trAt) / SUB_IN_MS); a *= k; if (k < 1) busy(Date.now() + 50); }
+                if (b.line && b.line.trAt) { const k = easeOut((fnow - b.line.trAt) / SUB_IN_MS); a *= k; if (k < 1) busy(Date.now() + 50); }
                 // the line being sung: its pronunciation lights left to right with the singing (the line itself may go right
                 // to left); the English under it stays as it is
                 const live = wordFrac.line && wordFrac.line === b.line && settings.get('word_highlight') !== false;
@@ -837,8 +908,7 @@ mgu.run({
                 b.subs.forEach((r, k) => {
                     const by = y0 + k * S.lh + Math.round(S.size * 0.8);
                     if (live && k < (b.nRo || 0)) {
-                        // (letter by letter too: the clip-based sweep showed nothing on the car)
-                        letters(cv, r, x, by, S.size, o, Math.max(0, Math.min(1, left / Math.max(1, roW[k]))), a * 0.72 * WORD_DIM, a * 0.72 * (1 - WORD_DIM));
+                        { const F = S.size * LIGHT_SOFT; cv.textSweep(r, x, by, S.size, WHITE, { font: F_MED, literal: true, rtl: RTL.test(r), edge: left, soft: F, base: a * 0.72 * WORD_DIM, lit: a * 0.72 }); }
                         left -= roW[k];
                         return;
                     }
@@ -846,8 +916,8 @@ mgu.run({
                 });
             }
             let glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 };    // the scroll to line i
-            function drawSynced(cv, Q, lines, now) {
-                const L = layout(cv, lines, Q.LW), B = L.blocks, p = position(now) + LEAD_MS, i = LyricsLib.lineAt(lines, p);
+            function drawSynced(cv, Q, lines, now, pFix) {
+                const L = layout(cv, lines, Q.LW), B = L.blocks, p = pFix !== undefined ? pFix : position(now) + LEAD_MS, i = LyricsLib.lineAt(lines, p);
                 const target = B[Math.max(0, i)].top;
                 if (i !== glide.i) {
                     const shown = glide.i === -2 ? target : scrollOf(glide, 0, now);
@@ -859,9 +929,8 @@ mgu.run({
                     busy(now + GLIDE_MS + 6 * STAGGER_MS);
                 }
                 const top = Q.top || Q.A.y, bottom = Q.bottom || Q.A.bottom, anchor = top + Math.round((bottom - top) * (Q.glass ? 0.22 : 0.3));
-                const fadeIn = easeOut((now - (glide.fat || glide.at)) / FADE_MS);
+                const fadeIn = easeSine((now - (glide.fat || glide.at)) / FADE_MS);
                 cv.clip(Q.LX - 20, top, W - (Q.LX - 20), bottom - top);
-                sweepClip = [Q.LX - 20, top, W - (Q.LX - 20), bottom - top];
                 const first = Math.max(0, i - 3);
                 for (let j = first; j < B.length; j++) {
                     const b = B[j], y = anchor + b.top - scrollOf(glide, Math.max(0, j - i), now);
@@ -877,175 +946,158 @@ mgu.run({
                     if (a <= 0.01) continue;
                     if (!b.rows.length) { dots(cv, Q.LX, y, j === i ? 1 : a, lines, j, p); continue; }
                     drawSubs(cv, b, Q.LX, y, a, blur);
-                    if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p - LEAD_MS, Q.LX, y, a, [Q.LX - 20, top, W - (Q.LX - 20), bottom - top]); continue; }
-                    b.rows.forEach((row, k) => soft(cv, row, Q.LX, y + k * LYR.lh + Math.round(LYR.size * 0.8), LYR.size, a, blur));
+                    if (j === i && i >= 0 && settings.get('word_highlight') !== false) { sungWords(cv, b, lines, i, p - LEAD_MS, Q.LX, y, a); continue; }
+                    // the line just sung keeps its words' lift and settles back down as it fades (no 3 px drop)
+                    const down = j === glide.prev && glide.prev >= 0 && settings.get('word_highlight') !== false ? liftPx() * (1 - fadeIn) : 0;
+                    b.rows.forEach((row, k) => soft(cv, row, Q.LX, y + k * LYR.lh + Math.round(LYR.size * 0.8) - down, LYR.size, a, blur));
                 }
                 cv.noclip();
             }
             /**
-             * Apple Music's word-by-word light on the line being sung: words sung so far full white, the rest dimmed, the
-             * word being sung lit left to right. LRCLIB times lines, not words, so each word's moment is estimated from the
-             * line's start and its length (about 13 letters a second, ending before the next line starts).
+             * The light on the line being sung, as Apple Music's: one light per line that moves through it with the voice,
+             * white behind it, half white ahead, a soft edge between that passes through the letters themselves
+             * (record.js textSweep), and each letter rising a little as it passes.
+             *
+             * Rebuilt Dec 22 (Aref, five times since Dec 2: choppy, word by word, letter by letter). Three things made it
+             * so, whatever curve drove it: every word ran a sweep of its own, starting over at its first letter; each letter
+             * changed brightness as one block; and the light was counted in letters, so it moved in jerks past narrow and
+             * wide ones. Now it is one position in pixels along the whole line, its wrapped rows end to end.
+             *
+             * When each word is sung: the homelab's word times (line.w, line.we) where it has them, else estimated from the
+             * line's length (LRCLIB times lines, not words).
              */
-            // Apple Music's word light, from a frame-by-frame look at its lyrics (Nov 30): the unsung letters at about half
-            // white, the sung ones full white, and between them a smooth gradient about a letter wide, no steps
-            const WORD_DIM = 0.5, CHAR_MS = 75, LINE_MIN_MS = 500, FEATHER = 20;
+            const WORD_DIM = 0.5, CHAR_MS = 75;
+            const LIGHT_SOFT = 2.1;              // the light's soft edge, x the text size (its middle where the singing is)
+            const LIFT = 0.045, LIFT_MS = 900;   // a letter rises this much of the text size, over this long from when the light reaches it
+            const FLOW_GAP_MS = 450;             // a silence longer than this between two words: the light rests; shorter: it moves on through
+            const liftPx = () => LYR.size * LIFT;
             let wordFrac = { line: null, f: 0 };    // how far through the line being sung (0-1), for its pronunciation line
-            let sweepClip = null;                    // the lyrics' clip (drawSynced), put back after each sweep slice
-            /**
-             * text lit from one side up to edge px (rtl: from the right), with a smooth gradient FEATHER slices wide
-             * (smoothstep), over the same text already drawn dim; clip: the lyrics' own clip to restore.
-             */
-            /**
-             * A string lit letter by letter as the singing goes through it (f: 0-1 of the way), each letter from `base` to
-             * base + lit alpha over a soft edge ~2.5 letters wide. No clip: the car's renderer ignores clipping (Dec 2: words
-             * stayed grey, then turned white all at once). Arabic: its shaped letters (presentation forms, joined as in the
-             * word) drawn one by one in the order they're read, right to left (Dec 6, Aref: Arabic only lit when done).
-             */
-            const letterPos = new Map();
-            function letters(cv, str, x, by, size, o, f, base, lit) {
-                const key = size + '|' + str;
-                let L = letterPos.get(key);
-                if (!L) {
-                    const rtl = RTL.test(str), vis = Array.from(rtl ? arabic.visual(str) : str);
-                    let acc = '';
-                    L = { rtl: rtl, ch: vis.map((ch) => { const cx = cv.textWidth(acc, size, o); acc += ch; return [ch, cx]; }) };
-                    if (letterPos.size > 400) letterPos.clear();
-                    letterPos.set(key, L);
-                }
-                const n = L.ch.length, G = 2.5, pos = f * (n + G - 1);
-                L.ch.forEach(([ch, cx], j) => {
-                    const r = L.rtl ? n - 1 - j : j;                       // its place in reading order
-                    const t = Math.max(0, Math.min(1, (pos - r) / G)), e = t * t * (3 - 2 * t);
-                    cv.alpha(base + lit * e); cv.text(ch, x + cx, by, size, WHITE, o);
-                });
-                cv.alpha(1);
-            }
-            function sweep(cv, str, x, by, size, o, width, edge, lit, rtl, clip) {
-                const F = Math.max(12, Math.round(size * 0.6)), solid = Math.max(0, edge - F / 2);
-                const restore = () => { cv.noclip(); if (clip) cv.clip(clip[0], clip[1], clip[2], clip[3]); };
-                // slices meet on whole pixels (no overlap, no gap): overlapping slices drew faint bright seams
-                const edge2 = (from) => Math.round(rtl ? x + width - from : x + from);
-                const band = (f0, f1, al) => {
-                    const p0 = edge2(f0), p1 = edge2(f1), lo = Math.min(p0, p1), w = Math.abs(p1 - p0);
-                    if (w < 1 || al <= 0) return;
-                    cv.clip(lo, by - size, w, size * 1.5); cv.alpha(al); cv.text(str, x, by, size, WHITE, o); cv.alpha(1); restore();
-                };
-                if (solid > 0) band(0, solid, lit);
-                for (let q = 0; q < FEATHER; q++) {
-                    const s0 = solid + q * F / FEATHER;
-                    if (s0 >= width) break;
-                    const u = (q + 0.5) / FEATHER;
-                    band(s0, Math.min(width + 1, s0 + F / FEATHER), lit * (1 - u * u * (3 - 2 * u)));
-                }
-            }
             const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
-            let wordLay = { key: null, rows: null };
-            let edgeSm = { line: null, v: 0, t: 0 };
-            const EDGE_TAU = 45;
             /** when a line's last word ends: at least its letters' time, up to 3/4 of the gap to the next line (held) */
             function lineSpan(chars, gap) { const c = chars * CHAR_MS; return Math.max(Math.min(c, gap - 250), Math.min(gap * 0.75, gap - 250, c * 2.5)); }
             function holdEnd(start, letters, next) {
                 const est = letters * CHAR_MS + 250;
                 return Math.max(start + est, Math.min(next - 150, start + Math.max(est, (next - start) * 0.75)));
             }
-            function sungWords(cv, b, lines, i, p, x0, y, a, clip) {
-                const o = { font: F_BOLD, literal: true }, size = LYR.size;
-                const key = i + '|' + size + '|' + b.rows.join('/');
-                if (wordLay.key !== key) {
-                    // each word's x and its letters' place in the line (measured once per line)
-                    let c = 0;
-                    const sp = cv.textWidth(' ', size, o);
-                    wordLay = { key: key, chars: 0, rows: b.rows.map((row) => {
-                        // a right-to-left row (Arabic, Hebrew): its first word at the right end, as the whole row is drawn,
-                        // and each word lights from its right edge (it was laid out left to right: the line read backwards)
-                        const rtl = RTL.test(row);
-                        let x = 0;
-                        const ws = row.split(' ').filter(Boolean).map((w) => {
-                            const ww = cv.textWidth(w, size, o), out = { w: w, x: x, width: ww, c0: c, c1: c + w.length, rtl: rtl };
-                            x += ww + sp; c += w.length + 1;
-                            return out;
-                        });
-                        const rowW = Math.max(0, x - sp);
-                        if (rtl) ws.forEach((wd) => { wd.x = rowW - wd.x - wd.width; });
-                        return ws;
-                    }) };
-                    wordLay.chars = c;
+            /**
+             * The light's path along a line: a monotone cubic (Fritsch-Carlson) from song time (ms) to px, through each
+             * word's start, and a word's end before a real pause and at the line's end; at rest at the line's ends and around
+             * each pause. words: [{ x0, x1 (px), t, end (ms) }]. The first and last knots are half a soft edge outside the
+             * line, so it starts all dim and ends all lit.
+             */
+            function lightPath(words, F) {
+                const K = [];
+                words.forEach((w, k) => {
+                    const last = k + 1 === words.length;
+                    K.push([w.t, w.x0 - (k ? 0 : F / 2)]);
+                    if (last) K.push([w.end, w.x1 + F / 2]); else if (words[k + 1].t - w.end > FLOW_GAP_MS) K.push([w.end, w.x1]);
+                });
+                for (let k = 1; k < K.length; k++) if (K[k][0] <= K[k - 1][0]) K[k][0] = K[k - 1][0] + 1;      // times strictly rising
+                const n = K.length, d = new Array(n).fill(0), h = (i) => K[i + 1][0] - K[i][0], dl = (i) => (K[i + 1][1] - K[i][1]) / h(i);
+                for (let i = 1; i < n - 1; i++) {
+                    const a = dl(i - 1), b = dl(i);
+                    if (a <= 0 || b <= 0) continue;
+                    const w1 = 2 * h(i) + h(i - 1), w2 = h(i) + 2 * h(i - 1);
+                    d[i] = (w1 + w2) / (w1 / a + w2 / b);
                 }
-                const t0 = lines[i].t, next = lines[i + 1] ? lines[i + 1].t : t0 + 8000;
-                // no word times: the words before the last at about 75 ms a letter, the last one held like a sung note
-                // (Dec 2, Aref: Beanie's "So cold, for you": "you" is held for seconds, it lit in one)
-                let done = 0;
-                {
-                    const flat0 = [].concat.apply([], wordLay.rows), last = flat0[flat0.length - 1];
-                    if (last) {
-                        // the line sung over most of its time (Dec 2: 75 ms a letter ran far ahead in slow songs), at least
-                        // 75 ms a letter and at most 2.5x that (a long gap is often a break, not singing)
-                        const S = lineSpan(wordLay.chars, next - t0);
-                        const tPre = t0 + S * last.c0 / Math.max(1, wordLay.chars);
-                        const endL = Math.max(t0 + S, holdEnd(tPre, last.w.length, next));
-                        done = p < tPre ? Math.max(0, (p - t0) / Math.max(1, tPre - t0)) * last.c0
-                            : last.c0 + Math.max(0, Math.min(1, (p - tPre) / Math.max(60, endL - tPre))) * (last.c1 - last.c0);
-                    }
+                return { K: K, d: d };
+            }
+            function pathAt(P, p) {
+                const K = P.K, d = P.d, n = K.length;
+                if (p <= K[0][0]) return K[0][1];
+                if (p >= K[n - 1][0]) return K[n - 1][1];
+                let i = 0;
+                while (K[i + 1][0] <= p) i++;
+                const hh = K[i + 1][0] - K[i][0], s = (p - K[i][0]) / hh, s2 = s * s, s3 = s2 * s;
+                return (2 * s3 - 3 * s2 + 1) * K[i][1] + (s3 - 2 * s2 + s) * hh * d[i] + (-2 * s3 + 3 * s2) * K[i + 1][1] + (s3 - s2) * hh * d[i + 1];
+            }
+            /** The line being sung laid out for its light: its rows and words in px, its path. Made once a line. */
+            let sung = { key: null };
+            function laySung(cv, b, lines, i) {
+                const o = { font: F_BOLD, literal: true }, size = LYR.size, F = size * LIGHT_SOFT, line = lines[i];
+                const next = lines[i + 1] ? lines[i + 1].t : line.t + 8000, wt = line.w, we = line.we, sp = cv.textWidth(' ', size, o);
+                const S = { key: null, rows: [], words: [], F: F, up: [] };
+                let off = 0, chars = 0;
+                b.rows.forEach((row) => {
+                    const rtl = RTL.test(row), R = { text: row, off: off, rtl: rtl, n0: S.up.length };
+                    let x = 0;
+                    row.split(' ').forEach((w, k) => {
+                        if (k) x += sp;
+                        if (!w) return;
+                        const ww = cv.textWidth(w, size, o);
+                        S.words.push({ x0: off + x, x1: off + x + ww, n: w.length, c0: chars }); x += ww; chars += w.length + 1;
+                    });
+                    R.w = x; off += x + sp;
+                    for (let k = 0; k < row.length + 2; k++) S.up.push(0);
+                    S.rows.push(R);
+                });
+                S.end = off;
+                const W2 = S.words, last = W2[W2.length - 1];
+                if (!last) return S;
+                if (wt && wt.length === W2.length) {
+                    W2.forEach((w, k) => {
+                        const he = we && we[k], heard = typeof he === 'number' && he > wt[k] + 60;
+                        w.t = wt[k];
+                        // the last word: singers hold it: at least its letters' time, up to 3/4 of the gap to the next line
+                        // (only longer than heard, never shorter: Whisper caps a word at ~1 s at a line's end)
+                        if (w === last) { const est = holdEnd(wt[k], w.n, next); w.end = heard ? Math.max(est, Math.min(he, next - 100)) : est; }
+                        else w.end = heard ? Math.min(he, wt[k + 1]) : wt[k + 1];
+                    });
+                } else {
+                    // no word times: the words before the last by their share of the line, the last one held like a sung note
+                    const span = lineSpan(chars, next - line.t), tPre = line.t + span * last.c0 / Math.max(1, chars);
+                    W2.forEach((w) => { w.t = last.c0 ? line.t + (tPre - line.t) * w.c0 / last.c0 : line.t; });
+                    W2.forEach((w, k) => { w.end = w === last ? Math.max(line.t + span, holdEnd(tPre, w.n, next)) : W2[k + 1].t; });
                 }
-                const wt = lines[i].w;
-                if (wt) {
-                    // real word times (forced alignment): the word being sung lights across its own length
-                    const flat = [].concat.apply([], wordLay.rows);
-                    if (flat.length === wt.length) {
-                        let k = -1;
-                        while (k + 1 < wt.length && wt[k + 1] <= p) k++;
-                        if (k < 0) done = 0;
-                        else {
-                            // the line's last word: singers hold it (Dec 2, Aref: it lit to the end while she was still
-                            // singing), so it lasts at least its letters' time and up to 3/4 of the gap to the next line
-                            let end = k + 1 < wt.length ? wt[k + 1] : holdEnd(wt[k], flat[k].w.length, next);
-                            // when the homelab heard the word end (wordEnds, Dec 2): that, so a held note lights as long
-                            // as it's held and a short word doesn't drag into the pause after it
-                            const we = lines[i].we, he = we && we[k];
-                            // (the line's last word: only longer, never shorter: Whisper caps a word at ~1 s at a line's end)
-                            if (typeof he === 'number' && he > wt[k] + 60) end = k + 1 < wt.length ? Math.min(he, wt[k + 1]) : Math.max(end, Math.min(he, next - 100));
-                            const f = Math.max(0, Math.min(1, (p - wt[k]) / Math.max(60, end - wt[k])));
-                            done = flat[k].c0 + f * (flat[k].c1 - flat[k].c0);
-                        }
-                    }
+                S.path = lightPath(W2, F);
+                return S;
+            }
+            // the light follows its path on a critically damped spring (lag ~2/28 s): a late frame, or word times off by a few
+            // tens of ms, never show as a jump. Never backwards; the singing going back, or a gap over 1.5 s, starts it afresh
+            const EDGE_W = 28, EDGE_STEP_MS = 8, EDGE_RESET_MS = 1500;
+            let light = { key: null, v: 0, vel: 0, t: 0 };
+            function follow1(key, goal, slack) {
+                const tn = fnow, S = light;
+                if (S.key !== key || goal < S.v - slack || tn - S.t > EDGE_RESET_MS) { light = { key: key, v: goal, vel: 0, t: tn }; return goal; }
+                for (let dt = tn - S.t; dt > 0; dt -= EDGE_STEP_MS) {
+                    const h = Math.min(dt, EDGE_STEP_MS) / 1000;
+                    S.vel = Math.max(0, S.vel + (EDGE_W * EDGE_W * (goal - S.v) - 2 * EDGE_W * S.vel) * h);
+                    S.v += S.vel * h;
                 }
-                // the light follows that point smoothly (time constant EDGE_TAU): word times a few tens of ms apart in fast
-                // rap moved it in jerks; a new line, or the singing going back, jumps
-                {
-                    const tn = Date.now();
-                    if (edgeSm.line !== lines[i] || done < edgeSm.v - 0.5 || tn - edgeSm.t > 250) edgeSm = { line: lines[i], v: done, t: tn };
-                    else { edgeSm.v += (done - edgeSm.v) * (1 - Math.exp(-(tn - edgeSm.t) / EDGE_TAU)); edgeSm.t = tn; done = edgeSm.v; }
+                S.t = tn;
+                return S.v;
+            }
+            const riseOf = (u) => 1 - Math.pow(1 - u, 3) * (1 + 3 * u + 6 * u * u);     // 0 -> 1, soft at both ends (smootherstep)
+            function sungWords(cv, b, lines, i, p, x0, y, a) {
+                const size = LYR.size, line = lines[i], key = i + '|' + size + '|' + b.rows.join('/');
+                if (sung.key !== key || sung.line !== line || sung.w !== line.w || sung.we !== line.we) {
+                    sung = laySung(cv, b, lines, i);
+                    sung.key = key; sung.line = line; sung.w = line.w; sung.we = line.we;
                 }
+                const S = sung;
+                if (!S.path) return;
+                const E = follow1(key, pathAt(S.path, p), size * 1.2), tl = fnow, lift = liftPx();
                 // the word being sung and how far through it (the pronunciation line follows the same word)
-                const flatW = [].concat.apply([], wordLay.rows);
                 let wk = -1;
-                while (wk + 1 < flatW.length && flatW[wk + 1].c0 <= done) wk++;
-                const wf = wk < 0 ? 0 : Math.max(0, Math.min(1, (done - flatW[wk].c0) / Math.max(1, flatW[wk].c1 - flatW[wk].c0)));
-                // a word is lighting: 60 frames a second, so it moves smoothly (30 looked steppy)
-                // a word is lighting: WORD_MS frames (40 a second; Dec 9: 60 for the whole song cost ~a quarter of a core on a
-                // head unit 86 % busy; 30 looked steppy, Dec 2). Glides and crossfades keep 60 (busy)
-                if (done > 0 && done < wordLay.chars - 1) wordUntil = Math.max(wordUntil, Date.now() + 120);
-                wordFrac = { line: lines[i], f: Math.max(0, Math.min(1, done / Math.max(1, wordLay.chars))), n: flatW.length, k: wk, fk: wf };
-                wordLay.rows.forEach((row, k) => {
-                    const by = y + k * LYR.lh + Math.round(size * 0.8);
-                    row.forEach((wd) => {
-                        const f = Math.max(0, Math.min(1, (done - wd.c0) / Math.max(1, wd.c1 - wd.c0)));
-                        if (f >= 1) { cv.alpha(a); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
-                        if (f <= 0) { cv.alpha(a * WORD_DIM); cv.text(wd.w, x0 + wd.x, by, size, WHITE, o); cv.alpha(1); return; }
-                        if (wd.rtl) { letters(cv, wd.w, x0 + wd.x, by, size, o, f, a * WORD_DIM, a * (1 - WORD_DIM)); return; }
-                        // letter by letter (Dec 2: the word stayed grey until it was done, then jumped to white): each letter
-                        // goes from grey to white as the singing reaches it, the one being sung partway, no clip needed
-                        if (!wd.cx) { let acc = ''; wd.cx = Array.from(wd.w).map((ch) => { const x = cv.textWidth(acc, size, o); acc += ch; return [ch, x]; }); }
-                        // a soft edge about 2.5 letters wide (Dec 2: one letter wide read as steps)
-                        const n = wd.cx.length, G = 2.5, pos = f * (n + G - 1);
-                        wd.cx.forEach(([ch, cx], j) => {
-                            const lit = Math.max(0, Math.min(1, (pos - j) / G)), e = lit * lit * (3 - 2 * lit);
-                            cv.alpha(a * (WORD_DIM + (1 - WORD_DIM) * e)); cv.text(ch, x0 + wd.x + cx, by, size, WHITE, o);
-                        });
-                        cv.alpha(1);
+                while (wk + 1 < S.words.length && S.words[wk + 1].x0 <= E) wk++;
+                const wd = S.words[wk];
+                wordFrac = { line: line, f: Math.max(0, Math.min(1, E / Math.max(1, S.end))), n: S.words.length, k: wk, fk: wd ? Math.max(0, Math.min(1, (E - wd.x0) / Math.max(1, wd.x1 - wd.x0))) : 0 };
+                let moving = E > S.path.K[0][1] + 0.5 && E < S.path.K[S.path.K.length - 1][1] - 0.5;
+                S.rows.forEach((R, k) => {
+                    const edge = E - R.off;
+                    cv.textSweep(R.text, x0, y + k * LYR.lh + Math.round(size * 0.8), size, WHITE, {
+                        font: F_BOLD, literal: true, rtl: R.rtl, edge: edge, soft: S.F, base: a * WORD_DIM, lit: a,
+                        up: (n, px) => {
+                            const at = R.n0 + n;
+                            if (px > edge) { S.up[at] = 0; return 0; }
+                            const u = (tl - (S.up[at] || (S.up[at] = tl))) / LIFT_MS;
+                            if (u >= 1) return lift;
+                            moving = true;
+                            return lift * riseOf(u);
+                        },
                     });
                 });
+                if (moving) wordUntil = Math.max(wordUntil, tl + 120);
             }
             /**
              * Text at brightness a, blurred by radius r. The kit draws no blur, so the line is drawn several times,
@@ -1064,7 +1116,7 @@ mgu.run({
             }
             /** The scroll (px) of a line `lag` lines below the one being sung: each starts its glide a little later. */
             function scrollOf(g, lag, now) {
-                return g.from + (g.to - g.from) * easeOut((now - g.at - Math.min(lag, 6) * STAGGER_MS) / GLIDE_MS);
+                return g.from + (g.to - g.from) * spring((now - g.at - Math.min(lag, 6) * STAGGER_MS) / GLIDE_MS);
             }
             /** An instrumental break: three dots that fill up as the next line comes closer. */
             function dots(cv, x, y, a, lines, j, p) {
@@ -1091,34 +1143,76 @@ mgu.run({
                 if (b) wrap(cv, b, 22, Q.LW, 2, { font: F_MED }).forEach((r, k) => cv.text(r, Q.LX, y + 46 + k * 30, 22, G.withAlpha(WHITE, 0.62), { font: F_MED, literal: true }));
             }
 
-            const fg = { n: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
-            let holdKey = null, holdFrom = 0;
-            ctx.loop('MAIN', 2, guard('main', async () => {
-                if (probe) { await drawProbe(); return; }
+            // the frame's clock. Everything drawn reads this one time (fnow), and it moves in whole screen refreshes, as the
+            // frames do: a frame sent a few ms early or late still moves the page by exactly its share. It leans toward
+            // the real time a tenth of the gap a frame, so the rounding never sits on an edge
+            const frameClock = (t) => {
+                const n = Math.max(1, Math.round((t - fnow) / FRAME_MS));
+                if (!fnow || Math.abs(t - fnow) > 250) return t;
+                const c = fnow + n * FRAME_MS;
+                return c + (t - c) * 0.1;
+            };
+            // Auto's choice, from how the fast frames came (see AUTO_LATE)
+            const auto = { n: 0, late: 0, until: 0, rest: AUTO_REST_MS };
+            let lastEvery = 2;
+            const everyNow = (t, quick) => {
+                const mode = settings.get('motion_pace');
+                if (flipNow(t)) return 1;
+                if (mode === 'steady') return 2;
+                if (mode === 'fast') return quick || t < wordUntil ? 1 : 2;
+                return quick && t >= auto.until ? 1 : 2;
+            };
+            const autoSaw = (t, gap) => {
+                auto.n++; if (gap > FRAME_MS * 1.6) auto.late++;
+                if (auto.n < AUTO_N) return;
+                const share = auto.late / auto.n;
+                auto.n = 0; auto.late = 0;
+                if (share <= AUTO_LATE) { auto.rest = Math.max(AUTO_REST_MS, auto.rest / 2); return; }
+                auto.until = t + auto.rest;
+                log.info('frame rate: ' + Math.round(share * 100) + ' % of the fast frames came late, 30 a second for ' + Math.round(auto.rest / 1000) + ' s');
+                auto.rest = Math.min(AUTO_REST_MAX, auto.rest * 2);
+            };
+            const fg = { n: 0, fast: 0, sum: 0, late: 0, bad: 0, max: 0, at: Date.now() };
+            let holdKey = null, holdFrom = 0, holdDone = false, holdAck = false, ackKey = null;
+            ctx.loop('MAIN', 2, guard('main', async () => { const frameT0 = process.hrtime(); let how; try {
                 // a new song: hold the last frame (nothing drawn: the screen keeps it) until its cover is ready, at most
                 // SWAP_HOLD_MS, so everything changes in one crossfade; checked every frame meanwhile
-                if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); busy(holdFrom + SWAP_HOLD_MS + 50); }
+                holdAck = false;
+                if (cur && cur.key !== holdKey) { holdKey = cur.key; holdFrom = Date.now(); holdDone = false; busy(holdFrom + SWAP_HOLD_MS + 50); }
                 // (not while a cover is flipping: a skip mid-flip must not freeze it; its back face is the tile till then)
-                if (cur && lastDrawAt && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
-                    const artWait = !artFor() && artState !== 'error' && artState !== 'missing', lyrWait = lyricsNow().state === 'loading';
-                    if (artWait || lyrWait) return;
+                if (cur && lastDrawAt && !holdDone && Date.now() - holdFrom < SWAP_HOLD_MS && !flipNow(Date.now())) {
+                    const a = artFor(), failed = artState === 'error' || artState === 'missing';
+                    const artWait = !failed && !a;
+                    const lyrWait = Date.now() - holdFrom < LYR_HOLD_MS && lyricsNow().state === 'loading';
+                    if (artWait || lyrWait) {
+                        busy(Date.now() + 60);
+                        // (Dec 21) the skip shows at once: one frame, the last song's page with its lyrics dimmed, then still
+                        if (ackKey === cur.key) return;
+                        ackKey = cur.key; holdAck = true;
+                    }
                 }
-                // one clock for the frame in FRAME_MS steps: a frame like the last one isn't sent again
-                const now = Math.floor(Date.now() / FRAME_MS) * FRAME_MS;
-                // the pace: 60 frames a second while something moves fast (a line gliding, a fade), else 30
+                if (cur && holdKey === cur.key && !holdDone && !holdAck) {
+                    holdDone = true;
+                    const held = Date.now() - holdFrom;
+                    if (held > 120) log.info('song change held ' + held + ' ms' + (held >= SWAP_HOLD_MS ? ': not ready yet' : ''));
+                }
                 const t = Date.now(), fadingIn = ctx.display && ctx.display.fadeLevel && ctx.display.fadeLevel() < 1;
                 const quick = t < busyUntil || fadingIn || (toast && t < toast.until + 50 && (t - toast.at < 300 || toast.until - t < 350));
-                const pace = quick ? 0 : t < wordUntil ? WORD_MS : SLOW_MS;
-                if (pace && t - lastDrawAt < pace - 4) return;
+                const every = everyNow(t, quick);
+                if (every > 1) how = HALF;
+                const now = fnow = frameClock(t);
                 // smoothness while something moves (the word light, a glide): gaps between drawn frames, once a minute
                 // (Dec 6: the light "sometimes skips"; the kit's 10 s averages hide single late frames)
                 if ((quick || t < wordUntil) && lastDrawAt && t - lastDrawAt < 2000) {
-                    // late: over 1.5 frames of this pace (60 a second: 25 ms; the word light's 40: 37 ms)
-                    const g = t - lastDrawAt, lateAt = (pace || FRAME_MS) * 1.5; fg.n++; fg.sum += g; if (g > lateAt) fg.late++; if (g > lateAt * 2) fg.bad++; if (g > fg.max) fg.max = g;
+                    // late: half a frame or more past its time
+                    const g = t - lastDrawAt, due = FRAME_MS * lastEvery;
+                    fg.n++; fg.sum += g; if (lastEvery === 1) fg.fast++; if (g > due + 9) fg.late++; if (g > due * 2 + 9) fg.bad++; if (g > fg.max) fg.max = g;
+                    if (lastEvery === 1 && every === 1) autoSaw(t, g);
                 }
+                lastEvery = every;
                 if (t - fg.at > 60000) {
-                    if (fg.n) log.info('frames: ' + fg.n + ' while moving, ' + (fg.sum / fg.n).toFixed(1) + ' ms apart on average, ' + fg.late + ' over 25 ms, ' + fg.bad + ' over 50 ms, longest ' + fg.max + ' ms');
-                    fg.n = 0; fg.sum = 0; fg.late = 0; fg.bad = 0; fg.max = 0; fg.at = t;
+                    if (fg.n) log.info('frames: ' + fg.n + ' while moving, ' + (fg.sum / fg.n).toFixed(1) + ' ms apart on average (' + fg.fast + ' at 60 a second), ' + fg.late + ' late, ' + fg.bad + ' very late, longest ' + fg.max + ' ms');
+                    fg.n = 0; fg.fast = 0; fg.sum = 0; fg.late = 0; fg.bad = 0; fg.max = 0; fg.at = t;
                 }
                 // a stalled frame mid-flip (the car busy): the turn pauses through it instead of skipping ahead (Dec 15: a
                 // stall as long as the flip showed no flip at all)
@@ -1129,7 +1223,7 @@ mgu.run({
                     ownNow = !!A0.own;
                     // back to full screen (after Settings, a pop-up, a renderer reconnect): BMW's bar hidden again
                     if (ownNow && ctx.display && ctx.display._hmiBar) { ctx.display.hmiBarHidden = null; try { ctx.display._hmiBar(); } catch (e) { /* older kit */ } }
-                    else if (!ownNow) { shownKey = ''; showButtons(true); }
+                    
                 }
                 // in the HMI's own frame BMW draws its side-panel tab (<) over the left edge: content starts right of
                 // it, and the edge is shaded so the tab sits on a band of its own (Nov 18 photo)
@@ -1143,7 +1237,7 @@ mgu.run({
                     cv.fillRect(0, 0, w, fullH, c);
                     for (let i = 0; i < fade; i += 3) cv.fillRect(w + i, 0, 3, fullH, G.withAlpha(c, 1 - (i + 1.5) / fade));
                 };
-                if (cv.chrome) G.frame(cv, ctx.theme(), settings.get('probe_tab') ? ['Lyrics', 'Probe'] : [], 0, []);   // no tabs: the ⋯ button opens Settings
+                if (cv.chrome) G.frame(cv, ctx.theme(), [], 0, []);   // no tabs: the ⋯ button opens Settings
                 if (!cur) follow();
                 if (!cur) {
                     // no song yet: a neutral dark page (the app's name made a yellow-green one, seen as a flash on opening)
@@ -1159,11 +1253,68 @@ mgu.run({
                     // new one, instead of a flash of the song's own colours in between
                     // (0.16.x let go after 4 s and showed the song's own colours: with slow covers that was the "green screen")
                     // (back on screen after a while: no turn for songs that changed off screen)
-                    if (cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000) startFlip(now); flipSeen = cur.flipId; }
-                    if (a || !back.a || artState !== 'loading') setBack(a, P, now);
-                    backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(a, P); hmiBg(a, P);
-                    if (Q.glass) glassChrome(cv, Q, a, P, now); else { coverColumn(cv, Q, a, P, now); moreButton(cv, A); if (controlsOn()) controls(cv, A.right - 24 - 64, A.y + 24 + 64 + 12, 64); }
+                    // (Settings > Skip animation: Fade, Dec 20: no turn; the cover crossfades as before the flip)
+                    if (!holdAck && cur.flipId !== flipSeen) { if (flipSeen !== null && cov.key && now - covSeenAt < 3000 && flipOn()) startFlip(now); flipSeen = cur.flipId; }
                     const lyr = lyricsNow();
+                    // the song change revealed at one moment (SWAP_OUT_MS / REVEAL_*): till then the last song's background stays
+                    if (!holdAck && swap.key !== cur.key) {
+                        const first = swap.key === null;
+                        swap = { key: cur.key, at: now, rev: first ? now : 0, old: !first && lastSynced && lastSynced.key !== cur.key ? lastSynced : null, dim: ackKey === cur.key ? HOLD_DIM : 1 };
+                        if (first) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
+                    }
+                    // (the same song's name filled in later, an album that came after the title: straight away, no fade)
+                    if (swap.rev && songShown && !songPrev && swap.key === cur.key && (songShown.title !== cur.title || songShown.artist !== cur.artist || songShown.album !== cur.album)) songShown = { title: cur.title, artist: cur.artist, album: cur.album };
+                    if (!swap.rev && !holdAck && swap.key !== null) {
+                        const t = now - swap.at, artReady = !!a || artState === 'error' || artState === 'missing', lyrReady = lyr.state !== 'loading';
+                        if ((t >= REVEAL_MIN_MS && artReady && lyrReady) || t >= REVEAL_MAX_MS) {
+                            swap.rev = now; busy(now + ART_FADE_MS);
+                            songPrev = songShown; songShown = { title: cur.title, artist: cur.artist, album: cur.album }; songAt = now;
+                            glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 };    // (the last song's lines may have set it while fading out)
+                            if (t > REVEAL_MIN_MS + 100) log.info('song change shown ' + Math.round(t) + ' ms in (' + (artReady ? '' : 'cover not ready, ') + (lyrReady ? '' : 'lyrics not ready, ') + 'waited for both)');
+                        } else busy(now + 40);
+                    }
+                    const revealed = !!swap.rev && !holdAck, aV = revealed ? a : back.a, PV = revealed ? P : (back.P || P);
+                    // (Settings > Skip animation: Fade, no turn: the cover crossfades with the background; the turn shows the new
+                    // face itself, mid-turn, with the tile till the cover is ready)
+                    const aC = holdAck ? cov.a : flipOn() ? a : aV;
+                    if (revealed && (a || !back.a || artState !== 'loading')) setBack(a, P, now);
+                    backdropX(cv, now, fullH); if (cv.bgEdge) cv.bgEdge(() => backdropX(cv, now, fullH, -300)); sideBand(aV, PV); hmiBg(aV, PV);
+                    // no lyrics to show (can't reach them, none, instrumental, letters it can't draw): the cover alone in the
+                    // middle, Apple Music style, no message (Dec 20, Aref). It glides there and back
+                    // (Dec 20, Aref: the cover stayed left when no lyrics came. It only moved on a failed lookup; one still
+                    // waiting on a slow or dead connection kept the page empty. Now also: still loading after NOLYR_WAIT_MS, or
+                    // offline after the quiet moment, or synced with no lines. Lyrics that come later bring the page back.)
+                    const since = Date.now() - (cur.since || 0);
+                    const waited = lyr.state === 'loading' && (since > NOLYR_WAIT_MS || (since > LOADING_QUIET_MS && !net.online()));
+                    const noLyr = lyr.state === 'error' || lyr.state === 'none' || lyr.state === 'instrumental' || lyr.state === 'undrawable'
+                        || (lyr.state === 'synced' && !(lyr.lines && lyr.lines.length)) || waited;
+                    if (revealed && !holdAck && (noLyr ? 1 : 0) !== centerTo) {
+                        centerFrom = centerMix; centerTo = noLyr ? 1 : 0; centerAt = now;
+                        log.info(noLyr ? 'no lyrics (' + lyr.state + (waited ? ', ' + Math.round(since / 100) / 10 + ' s' : '') + '): cover to the middle' : 'lyrics (' + lyr.state + '): cover back beside them');
+                    }
+                    centerMix = centerFrom + (centerTo - centerFrom) * Math.min(1, (now - centerAt) / CENTER_MS);   // (linear: the cover and names ease on their own)
+                    if (centerMix !== centerTo) busy(now + 40);
+                    // no lyrics: the stage (geoStage). The cover moves there from where it was and grows, the names come in beside
+                    // it (stageText); with lyrics again, all of it back the same way
+                    const C = geoStage(A), cm = centerMix, em = easeInOut(Math.min(1, cm * CENTER_MS / STAGE_COVER_MS));
+                    const toward = (F) => ({ x0: F.x0 + (C.x0 - F.x0) * em, y0: F.y0 + (C.y0 - F.y0) * em, S: Math.round(F.S + (C.S - F.S) * em) });
+                    if (Q.glass) {
+                        // the glass page: the capsule's small cover grows into the stage's, the capsule fades out around it
+                        const fb = cv.fade();
+                        if (em < 1) { cv.fade(fb * (1 - em)); glassChrome(cv, Q, aC, P, now); }
+                        cv.fade(fb);
+                        if (cm > 0) {
+                            const from = { x0: A.x + 24 + 8, y0: A.y + 18 + 8, S: 76 };
+                            coverColumn(cv, Object.assign({}, C, toward(from)), aC, P, now, 0);
+                            stageText(cv, C, now, cm);
+                        }
+                        if (cm >= 1) moreButton(cv, A);
+                    } else {
+                        const Qm = cm > 0 ? Object.assign({}, Q, toward(Q)) : Q;
+                        coverColumn(cv, Qm, aC, P, now, cm > 0 ? Math.max(0, 1 - cm * 2) : undefined);
+                        if (cm > 0) stageText(cv, C, now, cm);
+                        moreButton(cv, A);
+                    }
                     if (settings.get('translation') !== 'off') translator.want(cur, lyr, net.online());
                     words.want(cur, lyr, net.online());
                     // new lyrics (or a message in their place): they fade in
@@ -1171,20 +1322,33 @@ mgu.run({
                     // "Finding the lyrics" that flashes for half a second on every skip (Dec 6)
                     const quiet = lyr.state === 'loading' && now - (cur.since || 0) < LOADING_QUIET_MS;
                     const lk = quiet ? lyrShown : lyr.state === 'loading' || lyr.state === 'none' ? lyr.state + '|' + cur.title + '|' + cur.artist : lyr;   // (a new 'loading' object each frame)
-                    if (lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
-                    const lb = cv.fade(); cv.fade(lb * easeOut((now - lyrAt) / LYR_IN_MS));
-                    if (lyr.state === 'synced' && lyr.lines.length) drawSynced(cv, Q, lyr.lines, now);
-                    else if (lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
-                    else if (lyr.state === 'loading') { if (!quiet) message(cv, Q, 'Cerco il testo...', ''); }
-                    else if (lyr.state === 'instrumental') message(cv, Q, 'Strumentale', 'Niente da cantare.');
-                    else if (lyr.state === 'error') message(cv, Q, 'Non riesco a scaricare il testo', net.online() ? 'Riprovo tra poco.' : 'L\'auto è offline: attiva il Wi-Fi nelle impostazioni dello Store, o collegati all\'hotspot del telefono.');
-                    else if (lyr.state === 'undrawable') message(cv, Q, 'Testo in un alfabeto che l\'app non sa ancora disegnare', '');
-                    else message(cv, Q, 'Nessun testo per questa canzone', 'LRCLIB non ha ancora il testo per questo titolo e artista.');
+                    if (!holdAck && lk !== lyrShown) { lyrShown = lk; lyrAt = now; busy(now + LYR_IN_MS); glide = { i: -2, from: 0, to: 0, at: 0, prev: -1 }; }   // new lyrics: no glide from the last song's place
+                    const lb = cv.fade();
+                    // the skip's one frame: the last song's lyrics where they were, dimmed, nothing else of the new song yet
+                    if (holdAck) {
+                        if (lastSynced && lastSynced.key !== cur.key && cm < 1) { cv.fade(lb * HOLD_DIM * (1 - cm)); drawSynced(cv, Q, lastSynced.lines, now, lastSynced.p); }
+                        cv.fade(lb);
+                    } else {
+                    // the last song's lyrics, where they were, fading out
+                    if (swap.old && now - swap.at < SWAP_OUT_MS && cm < 1) {
+                        cv.fade(lb * (swap.dim || 1) * (1 - easeInOut((now - swap.at) / SWAP_OUT_MS)) * (1 - cm)); busy(swap.at + SWAP_OUT_MS);
+                        drawSynced(cv, Q, swap.old.lines, now, swap.old.p);
+                    }
+                    // the new ones in with the background: from the reveal or from when they came, whichever is later
+                    cv.fade(lb * (revealed ? easeInOut((now - Math.max(lyrAt, swap.rev)) / LYR_IN_MS) : 0) * (1 - cm));
+                    // (no messages any more, Dec 20: while they load the lyrics' place stays empty; with none, the cover is centred)
+                    if (cm < 1 && revealed && lyr.state === 'synced' && lyr.lines.length) {
+                        drawSynced(cv, Q, lyr.lines, now);
+                        if (!lastSynced || lastSynced.key !== cur.key || lastSynced.lines !== lyr.lines) lastSynced = { key: cur.key, lines: lyr.lines, p: 0 };
+                        lastSynced.p = position(now) + LEAD_MS;
+                    }
+                    else if (cm < 1 && revealed && lyr.state === 'plain') drawPlain(cv, Q, lyr.text);
                     cv.fade(lb);
+                    }
                 }
                 if (toast && Date.now() < toast.until) {
                     // fades in, and out at the end
-                    const tb = cv.fade(), tn = Date.now();
+                    const tb = cv.fade(), tn = now;
                     cv.fade(tb * Math.min(easeOut((tn - toast.at) / 250), easeOut((toast.until - tn) / 300)));
                     const TO = { font: F_MED, literal: true }, s = fit(cv, toast.text, 22, 1000, TO), w = cv.textWidth(s, 22, TO) + 64, ty = A.bottom - 64;
                     cv.roundRect((W - w) / 2, ty, w, 50, 25, '#000000c0');
@@ -1201,10 +1365,14 @@ mgu.run({
                 await ui.image('MAIN_GFX', cv);
                 // the frame a new cover first shows in: its pictures (cover, backdrops) go to the renderer with it
                 if (newCover) { newCover = false; log.info('artwork timing: first frame with the new cover ' + (Date.now() - t) + ' ms (drawing ' + (tSend - t) + ', sending ' + (Date.now() - tSend) + ')'); }
-            }));
+            } finally {
+                // (Dec 21) slow frames, for the stall log: how long this frame's own drawing took
+                const d = process.hrtime(frameT0), fms = d[0] * 1000 + d[1] / 1e6;
+                if (fms > 60) { slowFrames.push([Date.now(), Math.round(fms)]); if (slowFrames.length > 8) slowFrames.shift(); }
+            } return how; }));
             /** The volume pill: top centre, glass like the page's, a speaker, the level as a bar and its number. */
             function drawVolume(cv, A, v) {
-                const t = Date.now(), b = cv.fade();
+                const t = fnow, b = cv.fade();
                 cv.fade(b * Math.min(easeOut((t - v.at) / 200), easeOut((v.until + 300 - t) / 300)));
                 const w = 380, h = 58, x = Math.round(A.x + (A.w - w) / 2), y = A.y + 20, M = { font: F_MED, literal: true };
                 glassRect(cv, x, y, w, h, h / 2);
@@ -1242,32 +1410,9 @@ mgu.run({
             }, () => ({ bold: F_BOLD, med: F_MED }));
             setInterval(guard('hud lyrics', () => hudLyr.tick()), 60);   // (150 ms: a new line came up to 0.15 s late)
 
-            /*
-             * PROBE: everything the car reports (the Probe tab; the Probe bar button where the kit can't run the
-             * screen). Pages: the values, the media interfaces in the catalog, the subscriptions.
-             */
-            let page = 0, vpage = 0;
-            const PAGES = ['Values the car sends', 'Media interfaces in the catalog', 'Subscriptions'];
-            const PROBE_BTNS = ['BTN_PAGE', 'BTN_MORE', 'BTN_SAVE'];
-            // the bar's buttons (software renderer only: where the kit runs the screen they are hidden anyway)
-            let shownKey = '';
-            let ownNow = false;       // the kit runs the screen (full screen): BMW's bar is the kit's to hide, not ours
-            const showButtons = (force) => {
-                if (ownNow) return;
-                const key = probe + '|' + !!clk;
-                if (key === shownKey && !force) return;
-                shownKey = key;
-                PROBE_BTNS.forEach((b) => ui.visible(b, probe));
-                ui.visible('BTN_SYNC', false);   // (the Sync button: gone, Dec 9)
-                ui.text('BTN_PROBE', probe ? 'Lyrics' : 'Probe');
-            };
-            ctx.onLayout(guard('layout', () => showButtons(true)));
-            showButtons();
-            setInterval(guard('buttons', () => { if (!idle) showButtons(); }), 3000);
-            ui.onClick('BTN_PROBE', guard('probe', () => { probe = !probe; page = 0; vpage = 0; showButtons(); }));
-            const nextPage = () => { page = (page + 1) % PAGES.length; vpage = 0; };
-            ui.onClick('BTN_PAGE', guard('page', nextPage));
-            ui.onClick('BTN_MORE', guard('more', () => { vpage++; }));
+            // what the car reports, written to carlyrics-probe.txt (it goes to the homelab with the logs). (Dec 22, Aref: lyrics,
+            // the cover and the song's names only: the bar's buttons and the Probe page are gone)
+            let ownNow = false;       // the kit runs the screen (full screen)
             const report = () => {
                 const L = ['Car Lyrics ' + VERSION + ' probe, ' + new Date().toISOString(), ''];
                 L.push('== track picked: ' + (cur ? JSON.stringify(cur) : 'none') + (clk ? ', clock ' + JSON.stringify(clk) : ', no time from the car'), '');
@@ -1285,50 +1430,10 @@ mgu.run({
                 const r = report();
                 if (r.slice(r.indexOf('\n')) === lastReport) return false;
                 lastReport = r.slice(r.indexOf('\n'));
-                fs.writeFileSync(reportFile, r);
+                fs.writeFile(reportFile, r, () => {});
                 return true;
             };
-            const saveNow = () => { saveReport(); say('Saved to ' + reportFile, 5000); };
-            ui.onClick('BTN_SAVE', guard('save', saveNow));
             setInterval(guard('report', () => { if (!idle && np.values().length) saveReport(); }), REPORT_MS);
-
-            // the values that say most about what is playing first: metadata, item, title, state, time
-            const RANK = /metadata|item|title|artist|album|state|time|track|song/i;
-            async function drawProbe() {
-                const t = ctx.theme(), cv = ctx.canvas(W, H).clear(t.bg), A = FS.area(cv);
-                G.frame(cv, t, cv.chrome ? ['Lyrics', 'Probe'] : ['Car Lyrics: probe'], cv.chrome ? 1 : 0, []);
-                const PER = Math.max(8, Math.floor((A.h - 120) / 24));
-                cv.text(PAGES[page] + '  (' + (page + 1) + '/' + PAGES.length + ')', A.x + 16, A.y + 30, 26, t.text, { font: 'bold', literal: true });
-                cv.text(fit(cv, cur ? 'Track: "' + cur.title + '" by "' + cur.artist + '"' + (clk ? ', time from the car' : '') : 'Track: not found yet', 18, 760), A.right - 16, A.y + 30, 18, t.dim, { align: 'right', literal: true });
-                let rows = [];
-                if (page === 0) {
-                    const v = np.values().slice().sort((a, b) => (RANK.test(b.key) ? 1 : 0) - (RANK.test(a.key) ? 1 : 0) || b.changes - a.changes || b.at - a.at);
-                    if (!v.length) rows.push('Nothing yet. Play a song on your phone with CarPlay connected.');
-                    rows = rows.concat(v.map((x) => x.key.replace('MediaPlayer/', '') + ' = ' + x.text + (x.changes ? '  (' + x.changes + ' changes)' : '')));
-                } else if (page === 1) {
-                    if (catalog.error) rows.push('Catalog not read: ' + catalog.error);
-                    rows = rows.concat(catalog.hits.map((h) => h.iface.replace('de.bmw.infotainment.', '') + ': ' + h.words.join(', ')));
-                    if (!catalog.error && !catalog.hits.length) rows.push('No interface in the catalog names a title or an artist.');
-                } else {
-                    np.status().forEach((s2) => rows.push(s2.iface.split('.').pop() + ' / ' + s2.instance + ': ' + (s2.available ? 'available' : 'not available') + ', ' + s2.fields + ' fields' + (s2.error ? ' - ' + s2.error : '')));
-                    rows.push('', 'Report file: ' + reportFile, 'Online: ' + (net.online() ? 'yes' : 'no (lyrics need the Store\'s internet)'));
-                }
-                const pages = Math.max(1, Math.ceil(rows.length / PER)), pg = vpage % pages;
-                rows.slice(pg * PER, pg * PER + PER).forEach((r, k) => cv.text(fit(cv, r, 19, A.w - 32), A.x + 16, A.y + 66 + k * 24, 19, k % 2 ? t.dim : t.text, { literal: true }));
-                // the page's buttons where the kit runs the screen
-                if (cv.own) {
-                    const bw = 200, bh = 52, by = A.bottom - bh;
-                    [['Next page', nextPage], ['More', () => { vpage++; }], ['Save report', saveNow]].forEach((b, k) => {
-                        const bx = A.right - (3 - k) * (bw + 14);
-                        cv.roundRect(bx, by, bw, bh, 14, G.withAlpha(WHITE, 0.07));
-                        cv.strokeRoundRect(bx, by, bw, bh, 14, 1, G.withAlpha(WHITE, 0.2));
-                        cv.text(b[0].toUpperCase(), bx + bw / 2, by + 33, 17, t.text, { align: 'center', font: 'bold', spacing: 1.5, literal: true });
-                        FS.button(cv, 'probe' + k, bx, by, bw, bh, guard('probe button', b[1]), { r: 14, slop: 6 });
-                    });
-                }
-                cv.text((pages > 1 ? 'Page ' + (pg + 1) + ' of ' + pages + (cv.own ? '' : ' (More)') : '') + (toast && Date.now() < toast.until ? '   ' + toast.text : ''), A.x + 16, A.bottom - 18, 16, t.dim, { literal: true });
-                await ui.image('MAIN_GFX', cv);
-            }
 
             /* ---------- start: the catalog (one read), then the subscriptions ---------- */
             catalog = NP.scanCatalog();
@@ -1385,7 +1490,48 @@ mgu.run({
                 }
             }));
             if (ui.isVisible && !ui.isVisible('MAIN')) idleTimer = setTimeout(goIdle, IDLE_MS);
-            log.info('started ' + VERSION);
+
+            /* ---------- stalls: any freeze of the app's thread over 150 ms, with what was logged just before it ---------- */
+            // (Dec 21: mid-song freezes of 150-350 ms every few seconds logged 'nothing logged: drawing or the renderer'. Now
+            // each says whether the garbage collector ran in it (and how long, major or minor) or a frame's own drawing took
+            // the time; Node's 'gc' performance entries where this Node has them)
+            const gcRecent = [];
+            try {
+                const PH = require('perf_hooks');
+                const obs = new PH.PerformanceObserver((list) => list.getEntries().forEach((e) => {
+                    const kind = e.detail && e.detail.kind !== undefined ? e.detail.kind : e.kind;   // (newer Node: detail; the car's older one: kind)
+                    const K = PH.constants || {};
+                    const name = kind === K.NODE_PERFORMANCE_GC_MAJOR ? 'major' : kind === K.NODE_PERFORMANCE_GC_MINOR ? 'minor' : kind === K.NODE_PERFORMANCE_GC_INCREMENTAL ? 'incremental' : 'gc';
+                    if (e.duration >= 20) { gcRecent.push([Date.now(), Math.round(e.duration), name]); if (gcRecent.length > 12) gcRecent.shift(); }
+                    // (Node 8 keeps every entry till told: a slow leak)
+                    if (PH.performance.clearGC) PH.performance.clearGC();
+                }));
+                obs.observe({ entryTypes: ['gc'] });
+            } catch (e) { log.info('stalls: no gc timings on this Node (' + process.version + ')'); }
+            // (Dec 19, Aref: still lag and stutter. The car's own numbers: the next drive's log names each freeze's cause)
+            {
+                const recent = [], info0 = log.info.bind(log);
+                log.info = (m) => { recent.push([Date.now(), String(m).slice(0, 90)]); if (recent.length > 12) recent.shift(); return info0(m); };
+                let last = process.hrtime(), told = 0, toldAt = 0;
+                const probe = setInterval(() => {
+                    const d = process.hrtime(last), ms = d[0] * 1000 + d[1] / 1e6 - 50;
+                    last = process.hrtime();
+                    if (ms < 150 || idle) return;
+                    const now = Date.now();
+                    // (told 150 ms later: Node 8 hands its gc timings over after the freeze, so they were missed and it read "the system")
+                    setTimeout(() => {
+                    if (now - toldAt > 60000) { toldAt = now; told = 0; }
+                    if (++told > 20) return;
+                    const before = recent.filter((x) => x[0] >= now - ms - 400 && x[0] <= now + 60 && !/^stall /.test(x[1])).map((x) => x[1]);
+                    const gcs = gcRecent.filter((x) => x[0] >= now - ms - 100 && x[0] <= now + 150), gcMs = gcs.reduce((a, x) => a + x[1], 0);
+                    const fr = slowFrames.filter((x) => x[0] >= now - ms - 100 && x[0] <= now + 60);
+                    const why = (gcs.length ? ' [gc ' + gcMs + ' ms: ' + gcs.map((x) => x[2] + ' ' + x[1]).join(', ') + ']' : '') + (fr.length ? ' [frame drawing ' + fr.map((x) => x[1] + ' ms').join(', ') + ']' : '');
+                    info0('stall ' + Math.round(ms) + ' ms' + why + (before.length ? '; just before: ' + before.slice(-3).join(' | ') : why ? '' : ' (nothing logged, no gc, no slow frame: the renderer or the system)'));
+                    }, 150);
+                }, 50);
+                if (probe.unref) probe.unref();
+            }
+            log.info('started ' + VERSION + ' (node ' + process.version + ')');
         } catch (e) {
             log.error('start: ' + (e && e.stack || e));
         }

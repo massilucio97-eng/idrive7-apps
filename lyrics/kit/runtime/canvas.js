@@ -470,6 +470,21 @@ class Canvas {
         }
     }
 
+    /** Part of a glyph (record.js textSweep's slices): atlas px u0..u1, v0..v1 into x, y, w, h, as the GPU does it (a pixel
+     *  belongs to the slice its middle is in, the atlas sampled smoothly across the slices' edges). */
+    _blitPart(f, u0, v0, u1, v1, x, y, w, h, c) {
+        const A = f.alpha, AW = f.atlasW, AH = f.atlasH, ku = (u1 - u0) / w, kv = (v1 - v0) / h;
+        const at = (xx, yy) => (xx < 0 || yy < 0 || xx >= AW || yy >= AH ? 0 : A[yy * AW + xx]);
+        for (let py = Math.max(0, Math.ceil(y - 0.5)); py < Math.min(this.h, Math.ceil(y + h - 0.5)); py++) {
+            const sy = v0 + (py + 0.5 - y) * kv - 0.5, iy = Math.floor(sy), fy = sy - iy;
+            for (let px = Math.max(0, Math.ceil(x - 0.5)); px < Math.min(this.w, Math.ceil(x + w - 0.5)); px++) {
+                const sx = u0 + (px + 0.5 - x) * ku - 0.5, ix = Math.floor(sx), fx = sx - ix;
+                const v = at(ix, iy) * (1 - fx) * (1 - fy) + at(ix + 1, iy) * fx * (1 - fy) + at(ix, iy + 1) * (1 - fx) * fy + at(ix + 1, iy + 1) * fx * fy;
+                if (v > 0) this._blend(px, py, c, v / 255);
+            }
+        }
+    }
+
     /**
      * Encode as PNG (RGBA, 8 bit). Level 1 (default) is the fastest zlib setting: about
      * half the encode time of level 4 for a slightly larger file.
@@ -515,4 +530,18 @@ function crc32(buf) {
     return c ^ -1;
 }
 
-module.exports = { Canvas, rgba, mix, ramp, withAlpha, RAD };
+/**
+ * A w x h PNG of one colour (8 bit RGBA, as Canvas.png), for next to nothing: only the first row holds the colour, each
+ * other is 'as the row above' (filter 2, zeros), compressed off the main thread. Promise of a Buffer.
+ */
+function solidPng(w, h, colour) {
+    const c = rgba(colour), stride = w * 4 + 1, raw = Buffer.alloc(stride * h);
+    for (let x = 0; x < w; x++) for (let i = 0; i < 4; i++) raw[1 + x * 4 + i] = c[i];
+    for (let y = 1; y < h; y++) raw[y * stride] = 2;
+    const chunk = (type, body) => { const b = Buffer.alloc(12 + body.length); b.writeUInt32BE(body.length, 0); b.write(type, 4, 'ascii'); body.copy(b, 8); b.writeUInt32BE(crc32(b.slice(4, 8 + body.length)) >>> 0, 8 + body.length); return b; };
+    const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6;
+    return new Promise((ok, no) => zlib.deflate(raw, { level: 1 }, (e, z) => (e ? no(e) : ok(Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', z), chunk('IEND', Buffer.alloc(0))])))));
+}
+
+module.exports = { Canvas, rgba, mix, ramp, withAlpha, solidPng, RAD };
