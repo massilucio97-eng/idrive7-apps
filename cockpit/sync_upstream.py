@@ -24,7 +24,7 @@ LOCALES = os.path.join(HERE, 'vendor', 'cauliflowermossgrape-idrive7-apps', 'kit
 PATCHES = [
     ('vendor/cauliflowermossgrape-idrive7-apps/kit/runtime/i18n.js',
      "    if (/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(low) ||",
-     "    if (/^it(?:[-_][a-z]{2})?$/.test(low) || /italian|italiano/.test(low)) return 'it';    // the car in Italian: ours\n"
+     "    if (/^it(?:[-_][a-z]{2})?$/.test(low) || /italian|italienisch|italiano/.test(low)) return 'it';    // the car in Italian: ours\n"
      "    if (/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(low) ||"),
     ('units.js',
      "const fallbackPreset = (lang === 'zh-CN' || lang === 'zh-TW') ? METRIC_PRESET : US_PRESET;",

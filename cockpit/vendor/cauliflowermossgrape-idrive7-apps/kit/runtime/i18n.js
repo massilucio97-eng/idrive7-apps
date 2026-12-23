@@ -28,7 +28,7 @@ function normalizeLanguage(raw) {
     if (/^zh[-_]?cn\b|^zh[-_]?sg\b|^zh[-_]?hans\b|^zh$|chinese[_ -]?simplified|simplified[_ -]?chinese|^(?:chinesisch|kantonesisch)[_-]?simple$/.test(low)) {
         return 'zh-CN';
     }
-    if (/^it(?:[-_][a-z]{2})?$/.test(low) || /italian|italiano/.test(low)) return 'it';    // the car in Italian: ours
+    if (/^it(?:[-_][a-z]{2})?$/.test(low) || /italian|italienisch|italiano/.test(low)) return 'it';    // the car in Italian: ours
     if (/^[a-z]{2}(?:[-_][a-z]{2})?$/.test(low) || /english|englisch|german|deutsch|french|franzoesisch|francais|spanish|spanisch|espanol|italian|italienisch|italiano|japanese|japanisch|korean|koreanisch|russian|russisch|dutch|niederlaendisch|flaemisch|polish|polnisch|portuguese|portugiesisch|swedish|schwedisch|norwegian|norwegisch|danish|daenisch|finnish|finnisch|czech|tschechisch|greek|griechisch|hungarian|ungarisch|romanian|rumaenisch|slovak|slowakisch|slovenian|slowenisch|ukrainian|ukrainisch|vietnamese|vietnamesisch|indonesian|indonesisch|hebrew|hebraeisch|turkish|tuerkisch|arabic|arabisch|thai/.test(low)) {
         return 'en';
     }
